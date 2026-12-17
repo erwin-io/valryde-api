@@ -4,6 +4,37 @@ Fastify and PostgreSQL/PostGIS business API for Valryde, the public jeepney rout
 
 This repository owns application identity, RBAC, business entities, official transit routes, approval workflows, API contracts, and audit records. Traccar remains authoritative for raw GPS positions, events, and history.
 
+## Start from GitHub `main` (Windows)
+
+The active workspace has five sibling checkouts. All source needed for the accepted
+baseline is tracked on their GitHub `main` branches. You do not need to copy an old
+worktree, recovery folder, or test snapshot into the workspace.
+
+From an existing VALRYDE workspace, fast-forward each clean `main` checkout:
+
+```powershell
+$root = 'C:\Development\valryde'
+$repos = @('valryde-api', 'valryde-infra', 'valryde-mobile-commuter', 'valryde-mobile-driver-operator', 'valryde-web-admin')
+foreach ($name in $repos) {
+  $repo = Join-Path $root $name
+  $branch = git -C $repo branch --show-current
+  if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') { throw "Expected a main checkout: $name" }
+  $changes = @(git -C $repo status --porcelain)
+  if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw "Review local changes first: $name" }
+  git -C $repo pull --ff-only origin main
+  if ($LASTEXITCODE -ne 0) { throw "Could not fast-forward $name" }
+}
+```
+
+If a checkout is missing, clone `main` from its corresponding `erwin-io/<repo>`
+repository. Pulling code does not create a database or copy local credentials.
+Use the API setup below and the tracked `.env.example` to create a Git-ignored
+`.env` only if one is missing. Never commit a real `.env`, SMTP credentials, signing
+secrets, database dumps, or deployment settings. Keep the normal local development
+database separate from disposable UI tests. Recreate those test records using the
+[development fixtures guide](docs/development/DEVELOPMENT_FIXTURES.md), not a
+historical test `.env` or a restored database snapshot.
+
 ## Current implementation
 
 The Agent A local backend now covers the foundation and API contracts for MVP checklist IDs 1-11:
