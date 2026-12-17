@@ -14,12 +14,12 @@ function position(id: number, offsetMs: number): NormalizedPosition {
   const time = new Date(T + offsetMs).toISOString();
   return {
     deviceId: 7, uniqueId: 'VALRYDE-SIM-0001', positionId: id, latitude: 10.3, longitude: 123.88,
-    fixTime: time, deviceTime: time, serverTime: time, speedKph: 20, heading: 90,
+    fixTime: time, deviceTime: time, serverTime: time, speedKph: 20, heading: 90, motion: true,
   };
 }
 
 function batch(positions: NormalizedPosition[], invalidPositions: NormalizedPosition[] = []): TelemetryBatch {
-  return { devices: [], positions, invalidPositions, events: [] };
+  return { devices: [], positions, invalidPositions, events: [], reconciliation: false };
 }
 
 function setup() {
@@ -27,6 +27,7 @@ function setup() {
   const calls: Array<{ item: TrackingObservation; lease: WriterLease }> = [];
   const writer = {
     apply: vi.fn(async (item: TrackingObservation, lease: WriterLease) => { calls.push({ item, lease }); return applied; }),
+    applyStatus: vi.fn(async () => applied),
     sweep: vi.fn(async () => 0),
   };
   const leases = {
@@ -79,6 +80,35 @@ describe('Stage 13b B4 durable persistence supervisor', () => {
     const sweeps = f.writer.sweep.mock.calls.length;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(f.writer.sweep.mock.calls.length).toBe(sweeps);
+    await f.persistence.stop();
+  });
+
+  it('fails closed on a database outage and resumes only after acquiring a new fence', async () => {
+    const f = setup();
+    await f.persistence.start();
+    f.writer.apply.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(f.persistence.sink(batch([position(23, 0)]))).rejects.toThrow('database unavailable');
+    expect(f.persistence.health()).toMatchObject({ leaseHeld: false, lastError: 'WRITE_FAILED' });
+    await expect(f.persistence.sink(batch([position(24, 0)]))).rejects.toBeInstanceOf(LeaseLostError);
+    f.leases.acquire.mockResolvedValueOnce(null);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.persistence.health().leaseHeld).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.persistence.health()).toMatchObject({ leaseHeld: true, fence: '2' });
+    await f.persistence.sink(batch([position(24, 0)]));
+    expect(f.calls.at(-1)?.lease.fence).toBe('2');
+    await f.persistence.stop();
+  });
+
+  it('discards an uncertain lease after a heartbeat exception', async () => {
+    const f = setup();
+    await f.persistence.start();
+    f.leases.heartbeat.mockRejectedValueOnce(new Error('database unavailable'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.persistence.health()).toMatchObject({ leaseHeld: false, lastError: 'LEASE_UNAVAILABLE' });
+    await expect(f.persistence.sink(batch([position(25, 0)]))).rejects.toBeInstanceOf(LeaseLostError);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.persistence.health()).toMatchObject({ leaseHeld: true, fence: '2' });
     await f.persistence.stop();
   });
 
