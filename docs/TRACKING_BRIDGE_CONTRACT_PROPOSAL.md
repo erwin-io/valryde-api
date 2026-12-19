@@ -1,5 +1,7 @@
 # Persistent Tracking Bridge — pre-implementation contract proposal
 
+> Historical pre-extraction record. For the current worker and commands, see [valryde-tracking-bridge](https://github.com/erwin-io/valryde-tracking-bridge).
+
 Status: PROPOSED; shared schema/interface decisions below require Tech Lead approval. No runtime source or migration implemented.
 
 Clarification at Codex takeover, 2026-10-21: Stage13a lifecycle/normalization is implemented in PR10; the phrase above applies to Stage13b persistence and the proposed contracts below. No Stage13b implementation is authorized.

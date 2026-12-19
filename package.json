@@ -16,8 +16,6 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "tsx src/db/migrate.ts",
-    "bridge:dev": "tsx src/bridge.ts",
-    "bridge:start": "node dist/bridge.js",
     "admin:bootstrap": "tsx src/cli/bootstrap-admin.ts",
     "dev:fixtures:seed": "tsx src/cli/development-fixtures.ts seed",
     "dev:fixtures:cleanup": "tsx src/cli/development-fixtures.ts cleanup",

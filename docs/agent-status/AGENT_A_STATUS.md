@@ -1,5 +1,13 @@
 # VALRYDE — Agent A Status
 
+## API-only cleanup (2026-12-20 PH time)
+
+Removed the worker startup and worker-only sources/tests from the Fastify API.
+Retained tracking SQL migrations and the fleet/route/assignment mutation contracts
+and protections. The API HTTP start command remains `npm start`. Worker source:
+[valryde-tracking-bridge](https://github.com/erwin-io/valryde-tracking-bridge).
+
+
 ## Current snapshot
 
 - Updated at (ISO 8601, Asia/Manila): 2026-10-23T15:45:00+08:00

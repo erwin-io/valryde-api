@@ -1,5 +1,20 @@
 # VALRYDE — Agent B Status
 
+## Standalone Bridge extraction (2026-12-20 PH time)
+
+- IDs 12–21: branch `main` only, separating the worker from the API. Retain the
+  API-owned SQL migrations, GPS mapping, tracking-context locks, and HTTP-side contracts.
+- Standalone worker and validation instructions:
+  [valryde-tracking-bridge](https://github.com/erwin-io/valryde-tracking-bridge),
+  first verified worker source `d0131e84f13725da3867be2bcdfc3f49e95d726b`.
+- Local disposable PostGIS: 126 bridge tests passed; real local WebSocket
+  transport with a Traccar test double wrote the right fixtures and recovered
+  after disconnect. Short synthetic SQL replay committed all 5,000 fixtures
+  (four writer lanes, roughly 977 fixes/s including drain); not production sizing.
+- No live tracker, production database, Vercel, infrastructure or tracker checklist
+  change is part of this extraction. Source verification and live acceptance are distinct.
+
+
 ## Current snapshot
 - Updated at: 2026-10-22T21:55:54+08:00 (Asia/Singapore; same offset as Asia/Manila).
 - Agent / module: B — Traccar / Tracking Engine. Codex executor; prior Claude/Codex evidence and history preserved below.

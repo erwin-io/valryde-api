@@ -4,9 +4,11 @@ Fastify and PostgreSQL/PostGIS business API for Valryde, the public jeepney rout
 
 This repository owns application identity, RBAC, business entities, official transit routes, approval workflows, API contracts, and audit records. Traccar remains authoritative for raw GPS positions, events, and history.
 
+**API only:** This repository builds and starts the Fastify HTTP server, not a GPS worker. The always-on worker has its own [VALRYDE Tracking Bridge repository](https://github.com/erwin-io/valryde-tracking-bridge). VALRYDE's application database migrations, tracking context, device mapping and route-assignment safeguards remain owned here.
+
 ## Start from GitHub `main` (Windows)
 
-The active workspace has five sibling checkouts. All source needed for the accepted
+The full project workspace has six sibling checkouts; this API can be installed and run on its own. All source needed for the accepted
 baseline is tracked on their GitHub `main` branches. You do not need to copy an old
 worktree, recovery folder, or test snapshot into the workspace.
 
@@ -14,7 +16,7 @@ From an existing VALRYDE workspace, fast-forward each clean `main` checkout:
 
 ```powershell
 $root = 'C:\Development\valryde'
-$repos = @('valryde-api', 'valryde-infra', 'valryde-mobile-commuter', 'valryde-mobile-driver-operator', 'valryde-web-admin')
+$repos = @('valryde-api', 'valryde-tracking-bridge', 'valryde-infra', 'valryde-mobile-commuter', 'valryde-mobile-driver-operator', 'valryde-web-admin')
 foreach ($name in $repos) {
   $repo = Join-Path $root $name
   $branch = git -C $repo branch --show-current
@@ -66,6 +68,10 @@ Email delivery uses a provider-neutral application interface with an SMTP adapte
 - a dedicated Valryde application database; do not point this API at the Traccar database
 
 Valryde-owned tables are stored in the `dbo` schema. PostgreSQL extensions remain in `public`, and application connections use the search path `dbo,public`.
+
+## Vercel setup
+
+Select the Fastify framework preset for the API repository and use the Node.js version declared in the Vercel project (22 or newer, with Node 22.12+ for local development). The server entry point is `src/server.ts`. Set API-only environment values from `.env.example`; keep all real values in Vercel secrets. Apply database migrations as an explicit, separately controlled step before promoting a release. Do not configure a background worker or Traccar ingest port on Vercel. The [Vercel Fastify guide](https://vercel.com/docs/frameworks/backend/fastify) describes native entry-point detection.
 
 ## Local setup
 

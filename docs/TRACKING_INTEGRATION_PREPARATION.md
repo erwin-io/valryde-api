@@ -1,5 +1,7 @@
 # TRACKING_INTEGRATION_PREPARED
 
+> Historical pre-extraction record. For the current worker and commands, see [valryde-tracking-bridge](https://github.com/erwin-io/valryde-tracking-bridge).
+
 Agent B — IDs 12–21. Checkpoint: 2026-10-21 03:20 +08:00, Asia/Singapore. Preparation only; overall implementation IN_PROGRESS. This checkpoint does not approve new shared contracts, certify hardware or authorize deployment.
 
 ## Evidence and current dependencies

@@ -1,5 +1,7 @@
 # CODEX_AGENT_B_TAKEOVER_READY
 
+> Historical pre-extraction record. For the current worker and commands, see [valryde-tracking-bridge](https://github.com/erwin-io/valryde-tracking-bridge).
+
 Agent B — IDs12–21; Stage13a validation release, 2026-10-21, Asia/Singapore. Executor transferred from Claude to Codex by explicit owner/Tech Lead directive. Prior pause is superseded only for this bounded scope.
 
 ## Authenticated release update — 2026-10-21 17:20 +08:00
