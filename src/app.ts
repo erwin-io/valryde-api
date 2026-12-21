@@ -10,6 +10,7 @@ import Fastify from 'fastify';
 import type { FastifyError } from 'fastify';
 import type pg from 'pg';
 
+import { configureAdminTrackingHistory } from './tracking/tracking-history-service.js';
 import type { AppConfig } from './config.js';
 import { createPool } from './db/pool.js';
 import { ApiError } from './lib/api-error.js';
@@ -19,11 +20,18 @@ import { authorizationPlugin } from './plugins/authorization.js';
 import type { IdentityRepository } from './repositories/identity-repository.js';
 import { PgIdentityRepository } from './repositories/pg-identity-repository.js';
 import { adminUserRoutes } from './routes/admin-user-routes.js';
+import { adminComponentHealthRoutes } from './routes/admin-component-health-routes.js';
+import { adminGeofenceRoutes } from './routes/admin-geofence-routes.js';
+import { adminRealtimeRoutes } from './routes/admin-realtime-routes.js';
+import { adminTrackingHistoryRoutes } from './routes/admin-tracking-history-routes.js';
+import { adminTrackingRoutes } from './routes/admin-tracking-routes.js';
+import { adminOperatorRoutes } from './routes/admin-operator-routes.js';
 import { authRoutes } from './routes/auth-routes.js';
 import { fleetRoutes } from './routes/fleet-routes.js';
 import { placeRoutes } from './routes/place-routes.js';
 import { transitRoutes } from './routes/transit-routes.js';
 import { vehicleWorkflowRoutes } from './routes/vehicle-workflow-routes.js';
+import { AdminGeofenceService } from './services/admin-geofence-service.js';
 import { AuthService } from './services/auth-service.js';
 import { SmtpEmailService } from './services/email-service.js';
 import { FleetService } from './services/fleet-service.js';
@@ -232,11 +240,17 @@ export async function buildApp(options: BuildAppOptions) {
 
   await app.register(authRoutes, { prefix: '/api/auth', authService, repository });
   await app.register(adminUserRoutes, { prefix: '/api/admin/users', repository });
+  await app.register(adminOperatorRoutes, { prefix: '/api/admin/operators', repository, authService });
   await app.register(placeRoutes, {
     prefix: '/api',
     geocoderService: options.geocoderService ?? geocoderService(options.config),
   });
   if (pool !== undefined) {
+    await app.register(adminComponentHealthRoutes, { prefix: '/api/admin/system', pool });
+    await app.register(adminGeofenceRoutes, { prefix: '/api', service: new AdminGeofenceService(pool) });
+    await app.register(adminTrackingHistoryRoutes, { prefix: '/api', service: configureAdminTrackingHistory(pool) });
+    await app.register(adminRealtimeRoutes, { prefix: '/api/admin/tracking' });
+    await app.register(adminTrackingRoutes, { prefix: '/api/admin/tracking', pool });
     await app.register(fleetRoutes, {
       prefix: '/api',
       fleetService: new FleetService(pool),

@@ -1,0 +1,179 @@
+import type pg from 'pg';
+
+import { ApiError } from '../lib/api-error.js';
+
+const maxVehicles = 1_000;
+const maxEventRangeMs = 30 * 24 * 60 * 60 * 1_000;
+const unknown = 'UNKNOWN' as const;
+
+export interface VehicleFilters {
+  jeepneyId?: string;
+  operatorId?: string;
+  directionId?: string;
+}
+
+export interface EventFilters extends VehicleFilters {
+  from: string;
+  to: string;
+  limit?: number;
+  offset?: number;
+}
+
+interface SnapshotRow {
+  jeepney_id: string;
+  plate_no: string;
+  color_hex: string;
+  operator_id: string | null;
+  route_direction_id: string | null;
+  revision: string | null;
+  context_current: boolean;
+  lease_current: boolean;
+  fresh: boolean;
+  fix_not_future: boolean;
+  db_now: Date;
+  fix_time: Date | null;
+  available_until: Date | null;
+  latitude: number | null;
+  longitude: number | null;
+  speed_kph: number | null;
+  heading: number | null;
+  tracker_status: 'ONLINE' | 'OFFLINE' | 'UNKNOWN' | null;
+  motion_status: 'MOVING' | 'STOPPED' | 'UNKNOWN' | null;
+  route_compliance: 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN' | null;
+  distance_m: number | null;
+}
+
+interface ComplianceEventRow {
+  id: string;
+  jeepney_id: string;
+  route_direction_id: string;
+  event_type: 'ROUTE_DEVIATION' | 'ROUTE_REENTRY';
+  state_revision: string;
+  fix_time: Date;
+  distance_m: number;
+  corridor_m: number;
+}
+
+const snapshotSql = `
+WITH clock AS (SELECT statement_timestamp() AS now),
+lease AS (
+  SELECT fence, expires_at FROM tracking_bridge_leases
+  WHERE deployment_key = 'primary' AND phase = 'RUNNING' AND owner_id IS NOT NULL
+),
+candidate AS (
+  SELECT j.id AS jeepney_id, j.plate_no, j.color_hex, j.operator_id, j.status, s.route_direction_id,
+    s.revision::text AS revision, s.location_status, s.fix_time, s.fresh_until, s.latitude,
+    s.longitude, s.speed_kph, s.heading, s.tracker_status, s.motion_status, s.route_compliance,
+    s.distance_m, s.writer_fence,
+    COALESCE(j.status = 'ACTIVE' AND j.tracking_context_version = s.context_version
+      AND m.id IS NOT NULL AND device.status = 'ACTIVE' AND request.status = 'INSTALLED'
+      AND request.verification_status = 'VERIFIED' AND application.status = 'APPROVED', false) AS context_current
+  FROM jeepneys j
+  LEFT JOIN vehicle_latest_states s ON s.jeepney_id = j.id
+  LEFT JOIN traccar_device_mappings m ON m.id = s.mapping_id AND m.jeepney_id = j.id
+    AND m.gps_device_id = s.gps_device_id
+    AND date_trunc('milliseconds', m.mapped_at) = date_trunc('milliseconds', s.mapping_mapped_at)
+  LEFT JOIN gps_devices device ON device.id = m.gps_device_id
+  LEFT JOIN gps_setup_requests request ON request.id = m.gps_setup_request_id AND request.jeepney_id = j.id
+  LEFT JOIN vehicle_applications application ON application.id = request.vehicle_application_id AND application.jeepney_id = j.id
+  WHERE ($1::uuid IS NULL OR j.id = $1) AND ($2::uuid IS NULL OR j.operator_id = $2)
+  ORDER BY j.id
+)
+SELECT c.*, clock.now AS db_now,
+  COALESCE(c.writer_fence = lease.fence AND lease.expires_at > clock.now, false) AS lease_current,
+  COALESCE(c.location_status = 'FRESH' AND c.fix_time <= clock.now AND c.fresh_until >= clock.now, false) AS fresh,
+  COALESCE(c.fix_time <= clock.now, false) AS fix_not_future,
+  CASE WHEN lease.expires_at IS NOT NULL THEN LEAST(lease.expires_at, c.fresh_until) END AS available_until
+FROM candidate c CROSS JOIN clock LEFT JOIN lease ON true
+WHERE ($3::uuid IS NULL OR (c.context_current AND c.route_direction_id = $3))
+ORDER BY c.jeepney_id LIMIT $4`;
+
+export class AdminTrackingReadService {
+  constructor(private readonly pool: Pick<pg.Pool, 'query'>) {}
+
+  async vehicles(filters: VehicleFilters) {
+    const result = await this.pool.query<SnapshotRow>(snapshotSql, [
+      filters.jeepneyId ?? null, filters.operatorId ?? null, filters.directionId ?? null, maxVehicles + 1,
+    ]);
+    if (result.rows.length > maxVehicles) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large; filter by operator or direction');
+    }
+    const vehicles = result.rows.map(projectVehicle);
+    const snapshotAt = result.rows[0]?.db_now ?? (await this.pool.query<{ now: Date }>(
+      'SELECT statement_timestamp() AS now',
+    )).rows[0]?.now;
+    if (snapshotAt === undefined) throw new Error('Missing tracking snapshot database timestamp');
+    return { schemaVersion: 1 as const, snapshotAt: snapshotAt.toISOString(), complete: true as const,
+      summary: {
+        total: vehicles.length,
+        online: vehicles.filter((v) => v.trackerStatus === 'ONLINE').length,
+        offline: vehicles.filter((v) => v.trackerStatus === 'OFFLINE').length,
+        unknown: vehicles.filter((v) => v.trackerStatus === 'UNKNOWN').length,
+        current: vehicles.filter((v) => v.locationStatus === 'CURRENT').length,
+        offRoute: vehicles.filter((v) => v.routeCompliance === 'OFF_ROUTE').length,
+      },
+      vehicles,
+    };
+  }
+
+  async vehicle(jeepneyId: string) {
+    const { snapshotAt, vehicles } = await this.vehicles({ jeepneyId });
+    const vehicle = vehicles[0];
+    if (vehicle === undefined) throw new ApiError(404, 'NOT_FOUND', 'Jeepney not found');
+    return { snapshotAt, vehicle };
+  }
+
+  async events(filters: EventFilters) {
+    const from = Date.parse(filters.from);
+    const to = Date.parse(filters.to);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > maxEventRangeMs) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'An ordered date range of at most 30 days is required');
+    }
+    const limit = filters.limit ?? 50;
+    const offset = filters.offset ?? 0;
+    const result = await this.pool.query<ComplianceEventRow>(`
+      SELECT e.id, e.jeepney_id, e.route_direction_id, e.event_type,
+        e.state_revision::text AS state_revision, e.fix_time, e.distance_m, e.corridor_m
+      FROM route_compliance_events e JOIN jeepneys j ON j.id = e.jeepney_id
+      WHERE e.fix_time >= $1::timestamptz AND e.fix_time < $2::timestamptz
+        AND ($3::uuid IS NULL OR e.jeepney_id = $3)
+        AND ($4::uuid IS NULL OR j.operator_id = $4)
+        AND ($5::uuid IS NULL OR e.route_direction_id = $5)
+      ORDER BY e.fix_time DESC, e.id DESC LIMIT $6 OFFSET $7`, [
+      filters.from, filters.to, filters.jeepneyId ?? null, filters.operatorId ?? null,
+      filters.directionId ?? null, limit + 1, offset,
+    ]);
+    return {
+      events: result.rows.slice(0, limit).map((e) => ({
+        id: e.id, jeepneyId: e.jeepney_id, directionId: e.route_direction_id,
+        type: e.event_type, stateRevision: e.state_revision, fixTime: e.fix_time.toISOString(),
+        distanceM: e.distance_m, corridorM: e.corridor_m,
+      })),
+      nextOffset: result.rows.length > limit && offset + limit <= 10_000 ? offset + limit : null,
+    };
+  }
+}
+
+function projectVehicle(row: SnapshotRow) {
+  const position = row.context_current && row.fix_time !== null && row.fix_not_future &&
+    row.latitude !== null && row.longitude !== null && row.speed_kph !== null && row.heading !== null
+    ? { latitude: row.latitude, longitude: row.longitude, fixTime: row.fix_time.toISOString(),
+      speedKph: row.speed_kph, heading: row.heading }
+    : null;
+  const current = position !== null && row.lease_current && row.fresh;
+  return {
+    jeepneyId: row.jeepney_id,
+    plateNo: row.plate_no,
+    physicalColorHex: row.color_hex,
+    operatorId: row.operator_id,
+    directionId: row.context_current ? row.route_direction_id : null,
+    stateRevision: row.revision,
+    trackerStatus: row.context_current && row.lease_current ? row.tracker_status ?? unknown : unknown,
+    motionStatus: current ? row.motion_status ?? unknown : unknown,
+    locationStatus: current ? 'CURRENT' as const : position !== null ? 'LAST_KNOWN' as const : 'NONE' as const,
+    routeCompliance: current ? row.route_compliance ?? unknown : unknown,
+    deviationDistanceM: current && row.route_compliance === 'OFF_ROUTE' ? row.distance_m : null,
+    availableUntil: current ? row.available_until?.toISOString() ?? null : null,
+    position,
+  };
+}

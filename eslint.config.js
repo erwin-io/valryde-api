@@ -19,4 +19,15 @@ export default tseslint.config(
       '@typescript-eslint/require-await': 'off',
     },
   },
+  {
+    ...tseslint.configs.disableTypeChecked,
+    files: ['scripts/admin-browser-smoke.mjs'],
+    languageOptions: {
+      ...tseslint.configs.disableTypeChecked.languageOptions,
+      globals: {
+        process: 'readonly', URL: 'readonly', fetch: 'readonly', WebSocket: 'readonly',
+        setTimeout: 'readonly', clearTimeout: 'readonly', console: 'readonly',
+      },
+    },
+  },
 );

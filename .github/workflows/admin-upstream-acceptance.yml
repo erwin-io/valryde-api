@@ -1,0 +1,133 @@
+name: Admin upstream acceptance
+
+on:
+  pull_request:
+  push:
+    branches: [main, ci/admin-upstream-acceptance]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-admin-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: valryde_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d valryde_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      paired-postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: valryde_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d valryde_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/valryde_test
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/valryde_test
+      DATABASE_SCHEMA: dbo
+      TEST_DATABASE_SCHEMA: dbo
+      DATABASE_SSL: "false"
+      EMAIL_DELIVERY_MODE: disabled
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Generate fixture-only secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          jwt=$(openssl rand -hex 32)
+          fixture_password=$(openssl rand -hex 24)
+          echo "::add-mask::$jwt"
+          echo "::add-mask::$fixture_password"
+          printf 'JWT_SECRET=%s\nDEV_FIXTURE_PASSWORD=%s\n' "$jwt" "$fixture_password" >> "$GITHUB_ENV"
+      - name: Verify API against this migration set
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run db:migrate
+          npm run lint
+          npm run typecheck
+          npm test -- --maxWorkers=2
+          npm run build
+      - uses: actions/checkout@v7
+        with:
+          repository: erwin-io/valryde-tracking-bridge
+          ref: 7a7d0fad6fe8a41ee6b200d0ac657ee7c8fb3d68
+          path: acceptance-bridge
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: erwin-io/valryde-web-admin
+          ref: 1101d877382f8232b59344266febed8356076f65
+          path: acceptance-admin
+          persist-credentials: false
+      - name: Verify Bridge against this API migration set
+        run: |
+          npm --prefix acceptance-bridge ci
+          npm --prefix acceptance-bridge test
+      - name: Trace simulated Traccar fix through the Bridge and Admin API
+        env:
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5433/valryde_test
+          TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5433/valryde_test
+          CONFIRM_VALRYDE_PAIRED_SMOKE: "yes"
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run db:migrate
+          VALRYDE_BRIDGE_CHECKOUT="$GITHUB_WORKSPACE/acceptance-bridge" node --import tsx scripts/admin-tracking-paired-smoke.ts
+      - name: Verify unchanged Admin in Chrome against Fastify
+        shell: bash
+        env:
+          NODE_ENV: development
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5432/valryde_admin_smoke
+          DEV_FIXTURE_TARGET_DATABASE: valryde_admin_smoke
+          DEV_FIXTURE_CONFIRM: SEED_VALRYDE_DEVELOPMENT_FIXTURES
+          HOST: 127.0.0.1
+          PORT: 3000
+        run: |
+          set -euo pipefail
+          PGPASSWORD=postgres createdb -h 127.0.0.1 -p 5432 -U postgres valryde_admin_smoke
+          npm run db:migrate
+          npm run dev:fixtures:seed
+          npm run dev:fixtures:verify
+          npx --yes npm@11.6.2 --prefix acceptance-admin ci
+          export CHROMIUM_BIN="$(command -v google-chrome || command -v chromium)"
+          node dist/server.js > "$RUNNER_TEMP/valryde-api.log" 2>&1 &
+          api=$!
+          (cd acceptance-admin; export NODE_OPTIONS=--dns-result-order=ipv4first; exec node node_modules/@angular/cli/bin/ng.js serve --host 127.0.0.1 --port 4200) > "$RUNNER_TEMP/valryde-admin.log" 2>&1 &
+          web=$!
+          trap 'kill "$web" "$api" 2>/dev/null || true' EXIT
+          for endpoint in 3000/api/health 4200/sign-in; do
+            for i in {1..100}; do
+              if curl -fsS "http://127.0.0.1:$endpoint" >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            curl -fsS "http://127.0.0.1:$endpoint" >/dev/null
+          done
+          node scripts/admin-browser-smoke.mjs
+          git -C acceptance-admin diff --exit-code
