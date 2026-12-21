@@ -1,0 +1,58 @@
+name: Real Traccar route replay
+on:
+  push:
+    branches: [ci/real-traccar-route-replay]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
+      DATABASE_SCHEMA: dbo
+      DATABASE_SSL: 'false'
+      EMAIL_DELIVERY_MODE: disabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: erwin-io/valryde-tracking-bridge
+          ref: 7a7d0fad6fe8a41ee6b200d0ac657ee7c8fb3d68
+          path: acceptance-bridge
+          persist-credentials: false
+      - name: Start fresh loopback-only fixture services
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --rm --network host --name valryde-replay-db -e POSTGRES_USER=postgres -e POSTGRES_DB=valryde_test -e POSTGRES_HOST_AUTH_METHOD=trust postgis/postgis:16-3.4 -c listen_addresses=127.0.0.1 -c port=15433
+          docker run --detach --rm --name valryde-replay-traccar -p 127.0.0.1:18082:8082 -p 127.0.0.1:15055:5055 traccar/traccar:6.18.1
+          for i in {1..90}; do
+            if pg_isready -h 127.0.0.1 -p 15433 -U postgres -d valryde_test >/dev/null && curl -fsS http://127.0.0.1:18082/api/server >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo 'Fixture services did not become ready'
+          exit 1
+      - name: Replay synthetic stops and movement through the real service stack
+        shell: bash
+        env:
+          CONFIRM_VALRYDE_PAIRED_SMOKE: 'yes'
+        run: |
+          set -euo pipefail
+          jwt=$(openssl rand -hex 32)
+          echo "::add-mask::$jwt"
+          export JWT_SECRET="$jwt"
+          npm ci
+          npm --prefix acceptance-bridge ci
+          npm run db:migrate
+          VALRYDE_BRIDGE_CHECKOUT="$GITHUB_WORKSPACE/acceptance-bridge" node --import tsx scripts/admin-tracking-real-traccar-smoke.ts
+      - name: Clean up fixture services
+        if: always()
+        run: docker rm -f valryde-replay-traccar valryde-replay-db || true
