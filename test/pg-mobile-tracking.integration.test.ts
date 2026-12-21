@@ -1,0 +1,104 @@
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { expect, it } from 'vitest';
+
+import { MobileTrackingReadService } from '../src/tracking/mobile-tracking-read-service.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQL and hides unfit fixes', async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl, options: `-c search_path=${process.env.TEST_DATABASE_SCHEMA ?? 'dbo'},public` });
+  const client = await pool.connect();
+  const insert = (table: string, row: Record<string, unknown>) => {
+    const keys = Object.keys(row);
+    return client.query(`INSERT INTO ${table}(${keys.join(',')}) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')})`,
+      Object.values(row));
+  };
+  const user = async () => {
+    const id = randomUUID();
+    await insert('users', { id, email: id + '@mobile-snapshot.example.test', display_name: 'Synthetic User' });
+    return id;
+  };
+  try {
+    await client.query('SELECT pg_advisory_lock(8642100013)');
+    await client.query('BEGIN');
+    const owner = await user();
+    const otherOwner = await user();
+    const driverUser = await user();
+    await insert('operators', { id: randomUUID(), owner_user_id: driverUser });
+    const driver = randomUUID(), group = randomUUID(), jeepney = randomUUID(), route = randomUUID(), direction = randomUUID();
+    const op = randomUUID(), otherOp = randomUUID(), application = randomUUID(), request = randomUUID();
+    const gps = randomUUID(), mapping = randomUUID();
+    const actor = (id: string, roles: string[]) => ({ id, roles });
+    await insert('operators', { id: op, owner_user_id: owner });
+    await insert('operators', { id: otherOp, owner_user_id: otherOwner });
+    await insert('drivers', { id: driver, user_id: driverUser, operator_id: op });
+    await insert('fleet_groups', { id: group, operator_id: op, name: 'Synthetic Group' });
+    await insert('fleet_group_drivers', { group_id: group, driver_id: driver });
+    await insert('jeepneys', { id: jeepney, operator_id: op, created_by_user_id: owner,
+      plate_no: jeepney, color_hex: '#112233', status: 'ACTIVE' });
+    await insert('fleet_group_jeepneys', { group_id: group, jeepney_id: jeepney });
+    await insert('transit_routes', { id: route, route_code: route, public_name: 'Synthetic Route',
+      route_color_hex: '#123456', status: 'ACTIVE' });
+    await client.query(`INSERT INTO route_directions(id, route_id, direction_label, origin_name, destination_name, geometry, status)
+      VALUES ($1, $2, 'OUTBOUND', 'A', 'B', ST_GeomFromText('LINESTRING(123.88 10.29,123.88 10.31)', 4326), 'ACTIVE')`, [direction, route]);
+    const now = new Date();
+    await insert('vehicle_applications', { id: application, jeepney_id: jeepney, status: 'APPROVED',
+      submitted_by_user_id: owner, reviewed_by_user_id: owner, reviewed_at: now });
+    await insert('gps_setup_requests', { id: request, vehicle_application_id: application, jeepney_id: jeepney,
+      requested_by_user_id: owner, status: 'INSTALLED', installed_at: now,
+      verification_status: 'VERIFIED', verified_by_user_id: owner, verified_at: now });
+    const imei = gps.replaceAll(/[^0-9]/g, '').padEnd(15, '0').slice(0, 15);
+    await insert('gps_devices', { id: gps, imei, serial_number: gps });
+    await insert('traccar_device_mappings', { id: mapping, gps_device_id: gps, gps_setup_request_id: request,
+      jeepney_id: jeepney, traccar_unique_id: gps, mapped_by_user_id: owner, mapped_at: now });
+    await client.query(`UPDATE tracking_bridge_leases SET phase = 'RUNNING', fence = fence + 1,
+      owner_id = $1, heartbeat_at = clock_timestamp(), expires_at = clock_timestamp() + interval '60 seconds'
+      WHERE deployment_key = 'primary'`, [randomUUID()]);
+    await client.query(`INSERT INTO vehicle_latest_states(jeepney_id, writer_fence, mapping_id, gps_device_id,
+      mapping_mapped_at, mapping_fingerprint, traccar_device_id, traccar_position_id, fix_time, device_time,
+      server_time, latitude, longitude, speed_kph, heading, last_successful_update_at, fresh_until, observed_at,
+      location_status, location_reason, tracker_status, status_source, route_direction_id, route_resolution,
+      context_version, context_cutover_at, route_compliance, distance_m)
+      SELECT j.id, lease.fence, m.id, m.gps_device_id, m.mapped_at, repeat('a',64), 1, 1,
+        stamp.fix, stamp.fix, stamp.fix, 10.3, 123.88, 20, 90, stamp.fix,
+        stamp.fix + interval '30 seconds', stamp.fix,
+        'FRESH','VALID_FIX','ONLINE','DEVICE',$2,'RESOLVED',j.tracking_context_version,
+        j.tracking_context_changed_at,'ON_ROUTE',0
+      FROM jeepneys j JOIN traccar_device_mappings m ON m.jeepney_id = j.id
+      CROSS JOIN tracking_bridge_leases lease CROSS JOIN (SELECT statement_timestamp() - interval '1 second' AS fix) stamp
+      WHERE j.id = $1`, [jeepney, direction]);
+
+    const read = new MobileTrackingReadService(client);
+    expect((await read.direction(direction)).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
+    expect((await read.group(group, actor(owner, ['OPERATOR']))).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
+    expect((await read.group(group, actor(driverUser, ['DRIVER']))).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
+    await expect(read.group(group, actor(otherOwner, ['OPERATOR']))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(read.group(group, actor(driverUser, ['OPERATOR', 'DRIVER']))).rejects.toMatchObject({ statusCode: 404 });
+    await client.query('UPDATE drivers SET operator_id = $1 WHERE id = $2', [otherOp, driver]);
+    await expect(read.group(group, actor(driverUser, ['DRIVER']))).rejects.toMatchObject({ statusCode: 404 });
+    await client.query('UPDATE drivers SET operator_id = $1 WHERE id = $2', [op, driver]);
+    await expect(read.direction(randomUUID())).rejects.toMatchObject({ statusCode: 404 });
+
+    await client.query('UPDATE vehicle_latest_states SET distance_m = 500 WHERE jeepney_id = $1', [jeepney]);
+    expect(await read.direction(direction)).toMatchObject({ availability: 'AVAILABLE', vehicles: [] });
+    expect((await read.group(group, actor(owner, ['OPERATOR']))).vehicles).toHaveLength(1);
+    await client.query("UPDATE vehicle_latest_states SET route_compliance = 'OFF_ROUTE', reentry_required = true WHERE jeepney_id = $1", [jeepney]);
+    expect(await read.direction(direction)).toMatchObject({ availability: 'AVAILABLE', vehicles: [] });
+    expect((await read.group(group, actor(driverUser, ['DRIVER']))).vehicles).toMatchObject([{ routeCompliance: 'OFF_ROUTE' }]);
+    await client.query('DELETE FROM fleet_group_drivers WHERE group_id = $1 AND driver_id = $2', [group, driver]);
+    await expect(read.group(group, actor(driverUser, ['DRIVER']))).rejects.toMatchObject({ statusCode: 404 });
+
+    await client.query(`UPDATE vehicle_latest_states SET fix_time = statement_timestamp() - interval '31 seconds',
+      fresh_until = statement_timestamp() - interval '1 second' WHERE jeepney_id = $1`, [jeepney]);
+    expect(await read.group(group, actor(owner, ['OPERATOR']))).toMatchObject({ availability: 'AVAILABLE', vehicles: [] });
+    await client.query("UPDATE tracking_bridge_leases SET phase = 'BACKOFF' WHERE deployment_key = 'primary'");
+    expect(await read.group(group, actor(owner, ['OPERATOR']))).toMatchObject({ availability: 'UNAVAILABLE', vehicles: [] });
+
+    await client.query("UPDATE transit_routes SET status = 'INACTIVE' WHERE id = $1", [route]);
+    await expect(read.direction(direction)).rejects.toMatchObject({ statusCode: 404 });
+  } finally {
+    try { await client.query('ROLLBACK'); await client.query('SELECT pg_advisory_unlock(8642100013)'); }
+    finally { client.release(); await pool.end(); }
+  }
+}, 15_000);
