@@ -3,7 +3,7 @@ name: API CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feat/native-vercel-websocket]
 
 permissions:
   contents: read
@@ -49,3 +49,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm --prefix realtime ci
+      - run: npm --prefix realtime test
