@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import { cebuOneWayRoute, replayCadenceMs } from './cebu-one-way-timeline.js';
 
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
@@ -117,16 +118,12 @@ try {
       position: { fixTime: string; latitude: number; longitude: number } | null;
     } }).vehicle;
   }
-  // Deliberately synthetic Cebu-area waypoints, not a trace from any rider or operator.
-  const points = [
-    { lat: 10.3000, lon: 123.8800, speed: 0, bearing: 65 },
-    { lat: 10.3001, lon: 123.8802, speed: 12, bearing: 64 },
-    { lat: 10.3002, lon: 123.8804, speed: 13, bearing: 64 },
-    { lat: 10.3002, lon: 123.8804, speed: 0, bearing: 64 },
-  ];
+  const { points, totalMeters } = cebuOneWayRoute();
+  console.log('Starting one-way Parkmall to Urgello replay:', totalMeters, 'meters,', points.length, 'fixes, interval', replayCadenceMs, 'ms');
   const observed = new Set<string>();
   for (const [index, point] of points.entries()) {
-    const measured = new Date().toISOString();
+    const emittedAt = Date.now();
+    const measured = new Date(emittedAt).toISOString();
     const notBefore = new Date(Date.parse(measured) - 5000).toISOString();
     const url = new URL(osmand);
     for (const [key, value] of Object.entries({ id: syntheticTracker, timestamp: measured, valid: true, accuracy: 8, ...point })) {
@@ -157,14 +154,15 @@ try {
       observed.add(String(hit.id));
       return true;
     });
-    if (index < points.length - 1) await delay(3000);
+    if ((index + 1) % 25 === 0 || index === points.length - 1) console.log('Verified', index + 1, '/', points.length, 'fixes');
+    if (index < points.length - 1) await delay(Math.max(0, replayCadenceMs - (Date.now() - emittedAt)));
   }
   assert.equal(observed.size, points.length, 'Every separate Traccar fix should reach VALRYDE');
   await until('Unchanged point expires and is not shown as current', async () => {
     const latest = await vehicle();
     return latest.locationStatus === 'LAST_KNOWN' && latest.availableUntil === null && latest.routeCompliance === 'UNKNOWN';
   });
-  console.log('PASS: four synthetic GPS fixes reached actual Traccar over OsmAnd, Bridge over WebSocket, PostGIS, and the Admin API. Physical tracker not tested.');
+  console.log('PASS: all', points.length, 'timestamped Parkmall-to-Urgello synthetic fixes reached real Traccar, Bridge, PostGIS and the Admin API. No return trip or physical hardware.');
 } finally {
   if (worker && stopWorker && worker.exitCode === null) {
     worker.kill('SIGTERM');
