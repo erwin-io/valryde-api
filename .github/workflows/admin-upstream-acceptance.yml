@@ -13,33 +13,6 @@ jobs:
   isolated-admin-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: valryde_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d valryde_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      paired-postgres:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: valryde_test
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d valryde_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/valryde_test
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/valryde_test
@@ -55,6 +28,21 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Start isolated loopback PostgreSQL services
+        shell: bash
+        run: |
+          set -euo pipefail
+          for port in 5432 5433; do
+            docker run --detach --rm --network host --name "valryde-test-postgis-$port" \
+              -e POSTGRES_USER=postgres -e POSTGRES_DB=valryde_test \
+              -e POSTGRES_HOST_AUTH_METHOD=trust postgis/postgis:16-3.4 \
+              -c listen_addresses=127.0.0.1 -c port="$port"
+            for attempt in {1..40}; do
+              if pg_isready -h 127.0.0.1 -p "$port" -U postgres -d valryde_test >/dev/null; then break; fi
+              sleep 1
+            done
+            pg_isready -h 127.0.0.1 -p "$port" -U postgres -d valryde_test
+          done
       - name: Generate fixture-only secrets
         shell: bash
         run: |
@@ -131,3 +119,8 @@ jobs:
           done
           node scripts/admin-browser-smoke.mjs
           git -C acceptance-admin diff --exit-code
+
+      - name: Stop isolated PostgreSQL services
+        if: always()
+        shell: bash
+        run: docker rm --force valryde-test-postgis-5432 valryde-test-postgis-5433 || true
