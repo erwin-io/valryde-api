@@ -1,13 +1,13 @@
-name: Real Traccar route replay
+name: Cebu one-way route replay
 on:
   push:
-    branches: [ci/real-traccar-route-replay]
+    branches: [ci/cebu-01k-one-way]
 permissions:
   contents: read
 jobs:
   replay:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 55
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
@@ -40,7 +40,7 @@ jobs:
           done
           echo 'Fixture services did not become ready'
           exit 1
-      - name: Replay synthetic stops and movement through the real service stack
+      - name: Replay one full Cebu trip and verify each fix through the real stack
         shell: bash
         env:
           CONFIRM_VALRYDE_PAIRED_SMOKE: 'yes'
