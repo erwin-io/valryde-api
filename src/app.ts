@@ -22,7 +22,6 @@ import { PgIdentityRepository } from './repositories/pg-identity-repository.js';
 import { adminUserRoutes } from './routes/admin-user-routes.js';
 import { adminComponentHealthRoutes } from './routes/admin-component-health-routes.js';
 import { adminGeofenceRoutes } from './routes/admin-geofence-routes.js';
-import { adminRealtimeRoutes } from './routes/admin-realtime-routes.js';
 import { adminTrackingHistoryRoutes } from './routes/admin-tracking-history-routes.js';
 import { adminTrackingRoutes } from './routes/admin-tracking-routes.js';
 import { adminOperatorRoutes } from './routes/admin-operator-routes.js';
@@ -249,7 +248,6 @@ export async function buildApp(options: BuildAppOptions) {
     await app.register(adminComponentHealthRoutes, { prefix: '/api/admin/system', pool });
     await app.register(adminGeofenceRoutes, { prefix: '/api', service: new AdminGeofenceService(pool) });
     await app.register(adminTrackingHistoryRoutes, { prefix: '/api', service: configureAdminTrackingHistory(pool) });
-    await app.register(adminRealtimeRoutes, { prefix: '/api/admin/tracking' });
     await app.register(adminTrackingRoutes, { prefix: '/api/admin/tracking', pool });
     await app.register(fleetRoutes, {
       prefix: '/api',
