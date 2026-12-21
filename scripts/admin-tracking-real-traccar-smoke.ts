@@ -87,7 +87,7 @@ try {
     const payload = await response.json() as { accessToken: string };
     return { authorization: 'Bearer ' + payload.accessToken };
   }
-  const admin = await login(ids.accounts.admin.email);
+  let admin = await login(ids.accounts.admin.email);
   const driver = await login(ids.accounts.driverA.email);
   assert.equal((await fetch(route)).status, 401);
   assert.equal((await fetch(route, { headers: driver })).status, 403);
@@ -110,7 +110,14 @@ try {
     return rows.length === 1;
   });
   async function vehicle() {
-    const response = await fetch(route, { headers: admin });
+    let response = await fetch(route, { headers: admin });
+    if (response.status === 401) {
+      // The full trip runs longer than the fixture Admin access-token lifetime.
+      // Renew once through normal authentication; never change server token policy.
+      admin = await login(ids.accounts.admin.email);
+      response = await fetch(route, { headers: admin });
+      console.log('Renewed the fixture Admin session during the trip.');
+    }
     assert.equal(response.status, 200, 'Admin tracking endpoint did not return a snapshot');
     assert.equal(response.headers.get('cache-control'), 'no-store');
     return (await response.json() as { vehicle: {
