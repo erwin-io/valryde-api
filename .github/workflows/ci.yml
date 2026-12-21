@@ -3,7 +3,7 @@ name: API CI
 on:
   pull_request:
   push:
-    branches: [main, feat/native-vercel-websocket]
+    branches: [main, feat/native-vercel-websocket, feat/native-ws-mobile-subscriptions]
 
 permissions:
   contents: read

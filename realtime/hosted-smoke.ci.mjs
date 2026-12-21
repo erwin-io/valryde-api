@@ -54,12 +54,12 @@ test('real Fastify roles, committed Postgres invalidation across gateway process
         once(child,'exit').then(()=>{throw new Error('Gateway process exited before readiness');})]);
     }
     const [one,two] = await Promise.all([spawnGateway(),spawnGateway()]);
-    async function connect(port, token, mode) {
+    async function connect(port, token, mode, scope) {
       const socket = new WebSocket('ws://127.0.0.1:'+port+'/api/ws',{origin:'https://valryde-acceptance.example.test'});
       sockets.push(socket);
       await once(socket,'open');
       const result = once(socket,mode ? 'message' : 'close');
-      socket.send(JSON.stringify({ type:'authenticate', token }));
+      socket.send(JSON.stringify({ type:'authenticate', token, ...(scope ? {scope} : {}) }));
       const [value]=await result;
       if (mode) assert.deepEqual(JSON.parse(value), {type:'ready',schemaVersion:1,mode});
       else assert.equal(value,1008);
@@ -105,6 +105,62 @@ test('real Fastify roles, committed Postgres invalidation across gateway process
       assert.equal(scoped.status,403);
     }
     assert.ok(mobile.every(s=>counts.get(s)===0));
+    const route={kind:'route-direction',id:fixture.directions.routeAOutbound};
+    const unrelated={kind:'route-direction',id:fixture.directions.routeAInbound};
+    const group={kind:'fleet-group',id:fixture.groups.primaryA};
+    await connect(one,tokens[2],null,{kind:'fleet-group',id:fixture.groups.operatorB});
+    await connect(two,tokens[1],null,group);
+    await pool.query(`UPDATE dbo.tracking_bridge_leases SET phase='RUNNING',fence=1,owner_id=$1,
+      heartbeat_at=statement_timestamp(),expires_at=statement_timestamp()+interval '60 seconds'`,[fixture.accounts.admin.id]);
+    const [commuterA,commuterB,other,driver]=await Promise.all([
+      connect(one,tokens[1],'push',route),connect(two,tokens[1],'push',route),
+      connect(two,tokens[1],'push',unrelated),connect(one,tokens[2],'push',group),
+    ]);
+    const scoped=[commuterA,commuterB,driver];
+    for(const ws of [...scoped,other]) {
+      counts.set(ws,0);
+      ws.on('message',frame=>{
+        assert.deepEqual(JSON.parse(frame),{type:'tracking-changed',schemaVersion:1});
+        counts.set(ws,counts.get(ws)+1);
+      });
+    }
+    const setFix=`UPDATE dbo.vehicle_latest_states s SET mapping_id=m.id,gps_device_id=m.gps_device_id,
+      mapping_mapped_at=m.mapped_at,mapping_fingerprint=repeat('a',64),traccar_device_id=1,traccar_position_id=1,
+      fix_time=t.fix,device_time=t.fix,server_time=t.fix,latitude=10.3,longitude=123.88,speed_kph=24,heading=90,
+      last_successful_update_at=t.fix,fresh_until=t.fix+interval '30 seconds',observed_at=t.fix,location_status='FRESH',
+      location_reason='VALID_FIX',tracker_status='ONLINE',status_source='DEVICE',route_direction_id=$2,
+      route_resolution='RESOLVED',context_version=j.tracking_context_version,context_cutover_at=j.tracking_context_changed_at,
+      route_compliance='ON_ROUTE',distance_m=0 FROM dbo.jeepneys j
+      JOIN dbo.traccar_device_mappings m ON m.jeepney_id=j.id
+      CROSS JOIN (SELECT statement_timestamp()-interval '1 second' AS fix) t WHERE s.jeepney_id=j.id AND j.id=$1`;
+    await transaction.query('BEGIN');
+    await transaction.query(setFix,[record,route.id]);
+    await delay(480);
+    assert.ok([...scoped,other].every(ws=>counts.get(ws)===0),'uncommitted mobile fix leaked');
+    await transaction.query('COMMIT');
+    async function acceptChanges(n) {
+      for(let i=0;i<30&&!scoped.every(ws=>counts.get(ws)===n);i++) await delay(100);
+      assert.ok(scoped.every(ws=>counts.get(ws)===n),'mobile recheck did not see authorized committed fix/removal');
+      assert.equal(counts.get(other),0,'unrelated direction received invalidation');
+    }
+    await acceptChanges(1);
+    const getCurrent=async()=>{
+      const reply=await fetch(origin+'/api/tracking/route-directions/'+route.id+'/vehicles',
+        {headers:{Authorization:'Bearer '+tokens[1]},signal:AbortSignal.timeout(3000)});
+      assert.equal(reply.status,200);
+      return (await reply.json()).vehicles.map(v=>v.jeepneyId);
+    };
+    assert.deepEqual(await getCurrent(),[record]);
+    await pool.query(`UPDATE dbo.vehicle_latest_states SET fix_time=statement_timestamp()-interval '31 seconds',
+      fresh_until=statement_timestamp()-interval '1 second' WHERE jeepney_id=$1`,[record]);
+    await acceptChanges(2);
+    assert.deepEqual(await getCurrent(),[]);
+    const revoked=once(driver,'close');
+    await pool.query('DELETE FROM dbo.fleet_group_drivers WHERE group_id=$1 AND driver_id=$2',[group.id,fixture.drivers.driverA]);
+    assert.equal((await revoked)[0],1008);
+    await connect(one,tokens[2],null,group);
+    assert.equal(counts.get(other),0);
+
   } finally {
     if (transaction) {
       await transaction.query('ROLLBACK').catch(()=>undefined);
