@@ -2,6 +2,8 @@ import pg from 'pg';
 import { createAuthorizer } from '../auth.mjs';
 import { createGateway } from '../gateway.mjs';
 
+import { createScopeReader } from '../mobile-scope.mjs';
+
 const authOrigin = new URL(process.env.VALRYDE_AUTH_ORIGIN);
 if (authOrigin.protocol !== 'https:' || authOrigin.origin !== process.env.VALRYDE_AUTH_ORIGIN) {
   throw new Error('VALRYDE_AUTH_ORIGIN must be an exact HTTPS origin');
@@ -17,6 +19,7 @@ const pool = new pg.Pool({ connectionString: db.href, ssl: { rejectUnauthorized:
 export default createGateway({
   origins,
   authorize: createAuthorizer(authOrigin),
+  readScope: createScopeReader(authOrigin),
   async readRevision() {
     return (await pool.query('SELECT revision::text FROM dbo.admin_tracking_ws_revision WHERE stream_id')).rows[0]?.revision;
   },
