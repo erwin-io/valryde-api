@@ -48,10 +48,10 @@ jobs:
       DATABASE_SSL: "false"
       EMAIL_DELIVERY_MODE: disabled
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -74,13 +74,13 @@ jobs:
           npm run typecheck
           npm test -- --maxWorkers=2
           npm run build
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-tracking-bridge
           ref: 7a7d0fad6fe8a41ee6b200d0ac657ee7c8fb3d68
           path: acceptance-bridge
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-web-admin
           ref: 1101d877382f8232b59344266febed8356076f65
