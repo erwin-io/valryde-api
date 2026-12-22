@@ -79,7 +79,7 @@ try {
     worker=spawn(process.execPath,[resolve(bridgeDirectory,'src/bridge.js')],{cwd:bridgeDirectory,stdio:process.env.PROXIMITY_TEST_RESTART==='yes'?'inherit':'ignore',
     env:{NODE_ENV:'test',TRACCAR_BASE_URL:traccar,TRACCAR_EMAIL:providerEmail,TRACCAR_PASSWORD:providerPassword,
       VALRYDE_DATABASE_URL:writerUrl.href,DATABASE_SCHEMA:'dbo',DATABASE_SSL:'false',
-      BRIDGE_HEALTH_PORT:'0',BRIDGE_POSITION_WINDOW_MS:'0',BRIDGE_REDIS_URL:redisUrl.href,...(reducedCheckpoint?{BRIDGE_ADAPTIVE_TEST_ONLY:'yes'}:{})}});
+      BRIDGE_HEALTH_PORT:'0',BRIDGE_POSITION_WINDOW_MS:reducedCheckpoint?'15':'0',BRIDGE_WRITE_LANES:'1',BRIDGE_REDIS_URL:redisUrl.href,BRIDGE_CHECKPOINT_MODE:reducedCheckpoint?'adaptive':'every-fix'}});
     worker.on('exit',code=>{workerExit=code??-1;});
     await until('running bridge lease',async()=>(await pool.query("SELECT 1 FROM tracking_bridge_leases WHERE deployment_key='primary' AND phase='RUNNING' AND expires_at>clock_timestamp()")).rowCount===1);
   }
@@ -184,7 +184,7 @@ try {
   }
   if(reducedCheckpoint){
     assert.ok(suppressed>0,'Expected real accepted positions without routine SQL checkpoint');
-    console.log('PASS: real reduced-checkpoint candidate published '+suppressed+' observed hot revisions ahead of the durable checkpoint.');
+    console.log('PASS: real adaptive runtime checkpoint mode published '+suppressed+' observed hot revisions ahead of the durable checkpoint.');
   }
   console.log('PASS real Traccar → committed PostGIS (+ Redis/H3 shadow) → Fastify → actual WebSocket: fix changes, nearby live, distant estimated, >5km hidden.');
 } finally {

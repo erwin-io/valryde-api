@@ -34,7 +34,7 @@ const app=await buildApp({config,logger:false,readLiveTracking:createRedisLiveRe
 const password='Smoke-'+randomBytes(18).toString('base64url')+'!';
 const traccar='http://127.0.0.1:18082',providerEmail='full-suite@valryde.test',providerPassword=randomBytes(28).toString('base64url'),auth='Basic '+Buffer.from(providerEmail+':'+providerPassword).toString('base64');
 const direction=ids.directions.routeAOutbound, scopeDirections=[direction];
-const results={provenance:'disposable real Traccar, Bridge, PostGIS, Redis/H3, Fastify, native WS',trackers:count,viewers,routeGroups:groups,batchSize,cases:[],load:null};
+const results={provenance:'disposable real Traccar, Bridge, PostGIS, Redis/H3, Fastify, native WS',checkpointMode:'adaptive',positionWindowMs:15,writeLanes:1,trackers:count,viewers,routeGroups:groups,batchSize,cases:[],load:null};
 const sockets=new Set();let worker,gateway,hub,subscriber,expiryTimer,workerExit,apiBase,token,devices=[];
 const now=()=>Date.now(),origin=roadAt(2000);
 function failDescription(e){return String(e?.message??e).split('\n')[0];}
@@ -163,7 +163,7 @@ try{
    await Promise.all(devices.slice(i,i+25).map(async d=>{const r=await fetch(traccar+'/api/devices',{method:'POST',headers:{authorization:auth,'content-type':'application/json'},body:JSON.stringify({name:'Synthetic '+d.unique,uniqueId:d.unique})});assert.ok(r.ok,'Traccar register '+r.status);}));
  }
  console.log('Registered '+devices.length+' actual synthetic Traccar mappings');
- worker=spawn(process.execPath,[resolve(bridgeDir,'src/bridge.js')],{cwd:bridgeDir,stdio:'ignore',env:{NODE_ENV:'test',TRACCAR_BASE_URL:traccar,TRACCAR_EMAIL:providerEmail,TRACCAR_PASSWORD:providerPassword,VALRYDE_DATABASE_URL:writerUrl.href,DATABASE_SCHEMA:'dbo',DATABASE_SSL:'false',BRIDGE_HEALTH_PORT:'0',BRIDGE_POSITION_WINDOW_MS:'0',BRIDGE_REDIS_URL:redisUrl.href,BRIDGE_ADAPTIVE_TEST_ONLY:'yes'}});
+ worker=spawn(process.execPath,[resolve(bridgeDir,'src/bridge.js')],{cwd:bridgeDir,stdio:'ignore',env:{NODE_ENV:'test',TRACCAR_BASE_URL:traccar,TRACCAR_EMAIL:providerEmail,TRACCAR_PASSWORD:providerPassword,VALRYDE_DATABASE_URL:writerUrl.href,DATABASE_SCHEMA:'dbo',DATABASE_SSL:'false',BRIDGE_HEALTH_PORT:'0',BRIDGE_POSITION_WINDOW_MS:'15',BRIDGE_WRITE_LANES:'1',BRIDGE_REDIS_URL:redisUrl.href,BRIDGE_CHECKPOINT_MODE:'adaptive'}});
  worker.on('exit',code=>workerExit=code??-1);
  await until('bridge lease',async()=>(await pool.query("SELECT 1 FROM tracking_bridge_leases WHERE deployment_key='primary' AND phase='RUNNING' AND expires_at>clock_timestamp()")).rowCount===1,30000);
  apiBase=await app.listen({host:'127.0.0.1',port:0});res=await fetch(apiBase+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:ids.accounts.commuter.email,password})});assert.equal(res.status,200);({accessToken:token}=await res.json());

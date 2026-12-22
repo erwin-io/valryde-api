@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-tracking-bridge
-          ref: b4987f68a71e7518d0542b00f8137b76caeda352
+          ref: 26539430366668f5c053f2089a2b5fd419524e70
           path: acceptance-bridge
           persist-credentials: false
       - name: Checkout actual commuter app (browser profile only)
@@ -68,7 +68,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-mobile-commuter
-          ref: 8fc2edb13f8418499114b9e8db07097f8d4ee5a1
+          ref: 135df05faa1c6b6a7cbad4b685fc322d9e6be752
           path: simulator-commuter
           persist-credentials: false
       - name: Checkout actual driver/operator app (browser profile only)
@@ -76,7 +76,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-mobile-driver-operator
-          ref: da79de7e8d55e2210d9e2120f9b17b9491b9f472
+          ref: 4870bddb93128379cb49e6884d6393cc9ef6e478
           path: simulator-driver
           persist-credentials: false
       - name: Start disposable fixture services (loopback only)

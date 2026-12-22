@@ -117,7 +117,7 @@ try {
       NODE_ENV: 'test', TRACCAR_BASE_URL: 'http://127.0.0.1:' + serverAddress.port,
       TRACCAR_EMAIL: 'bridge@valryde.test', TRACCAR_PASSWORD: 'synthetic-transport-only',
       VALRYDE_DATABASE_URL: writerUrl.href, DATABASE_SCHEMA: 'dbo', DATABASE_SSL: 'false',
-      BRIDGE_HEALTH_PORT: '0', BRIDGE_POSITION_WINDOW_MS: '0', BRIDGE_WRITE_LANES: '1',
+      BRIDGE_HEALTH_PORT: '0', BRIDGE_POSITION_WINDOW_MS: '0', BRIDGE_WRITE_LANES: '1', BRIDGE_CHECKPOINT_MODE: 'every-fix',
     },
   });
   stopWorker = new Promise((done) => {
