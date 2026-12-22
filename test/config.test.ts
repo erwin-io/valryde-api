@@ -11,17 +11,18 @@ describe('CORS_ORIGINS', () => {
   it('accepts exact origins including the Capacitor https://localhost origin', () => {
     const config = loadConfig({
       ...base,
-      CORS_ORIGINS: 'http://localhost:4200, http://localhost:8100,https://localhost',
+      CORS_ORIGINS: 'http://localhost:4200, http://localhost:8100,https://localhost,capacitor://localhost',
     });
 
     expect(config.corsOrigins).toEqual([
       'http://localhost:4200',
       'http://localhost:8100',
       'https://localhost',
+      'capacitor://localhost',
     ]);
   });
 
-  it.each(['*', 'https://localhost/', 'https://localhost/app', 'localhost:4200'])(
+  it.each(['*', 'https://localhost/', 'https://localhost/app', 'localhost:4200', 'null', 'capacitor://evil.example', 'capacitor://localhost/', 'capacitor://localhost:1234'])(
     'rejects %s',
     (origin) => {
       expect(() => loadConfig({ ...base, CORS_ORIGINS: origin })).toThrow(

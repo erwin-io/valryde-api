@@ -61,7 +61,8 @@ function corsOrigins(value: string | undefined): string[] {
     } catch {
       parsed = undefined;
     }
-    if (parsed === undefined || parsed.origin !== origin) {
+    // Capacitor iOS uses this exact app origin; URL.origin is null for custom schemes.
+    if (origin !== 'capacitor://localhost' && (parsed === undefined || parsed.origin !== origin)) {
       throw new Error(`CORS_ORIGINS entry is not an exact origin: ${origin}`);
     }
   }

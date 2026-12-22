@@ -9,7 +9,7 @@ const config: AppConfig = {
   host: '127.0.0.1',
   port: 3000,
   logLevel: 'silent',
-  corsOrigins: ['http://localhost:4200', 'https://localhost'],
+  corsOrigins: ['http://localhost:4200', 'https://localhost', 'capacitor://localhost'],
   databaseUrl: 'postgresql://unused',
   databaseSsl: false,
   databaseSchema: 'dbo',
@@ -83,6 +83,9 @@ describe('framework error mapping and CORS', () => {
     expect((await preflight('https://localhost')).headers['access-control-allow-origin']).toBe(
       'https://localhost',
     );
+    expect((await preflight('capacitor://localhost')).headers['access-control-allow-origin']).toBe('capacitor://localhost');
+    expect((await preflight('null')).headers['access-control-allow-origin']).toBeUndefined();
+    expect((await preflight('capacitor://evil.example')).headers['access-control-allow-origin']).toBeUndefined();
     expect((await preflight('http://localhost')).headers['access-control-allow-origin']).toBeUndefined();
     expect(
       (await preflight('https://evil.example')).headers['access-control-allow-origin'],
