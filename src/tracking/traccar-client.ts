@@ -27,6 +27,9 @@ export interface TraccarPosition {
 export interface TraccarEvent { id: number; deviceId: number; type: string; eventTime: string; }
 export interface HistoryRange { from: string; to: string; }
 
+const HISTORY_RESPONSE_BYTES = 4 * 1024 * 1024;
+const HISTORY_POSITION_LIMIT = 12000;
+
 interface Dependencies {
   fetch: typeof globalThis.fetch;
   sleep: (ms: number) => Promise<unknown>;
@@ -44,9 +47,17 @@ export class TraccarClient {
     this.#dependencies = { fetch: globalThis.fetch, sleep: delay, random: Math.random, ...dependencies };
   }
 
+  async checkServer(): Promise<void> {
+    const response = await this.get('/api/server');
+    if (typeof response !== 'object' || response === null || Array.isArray(response) ||
+        !('id' in response) || typeof response.id !== 'number' || !Number.isInteger(response.id)) {
+      throw new TraccarError('INVALID_RESPONSE');
+    }
+  }
+
   async devices(uniqueId?: string): Promise<TraccarDevice[]> {
     const query = uniqueId === undefined ? {} : { uniqueId };
-    return this.records(await this.get('/api/devices', query), parseDevice);
+    return this.records(await this.get('/api/devices', query, uniqueId === undefined ? undefined : HISTORY_RESPONSE_BYTES), parseDevice);
   }
 
   async positions(): Promise<TraccarPosition[]> {
@@ -56,7 +67,11 @@ export class TraccarClient {
   async history(deviceId: number, range: HistoryRange): Promise<TraccarPosition[]> {
     validateDeviceId(deviceId);
     validateHistoryRange(range);
-    return this.records(await this.get('/api/positions', { deviceId: String(deviceId), ...range }), parsePosition);
+    const payload = await this.get('/api/positions', { deviceId: String(deviceId), ...range }, HISTORY_RESPONSE_BYTES);
+    if (!Array.isArray(payload) || payload.length > HISTORY_POSITION_LIMIT) {
+      throw new TraccarError('INVALID_RESPONSE');
+    }
+    return this.records(payload, parsePosition);
   }
 
   async events(deviceId: number, range: HistoryRange): Promise<TraccarEvent[]> {
@@ -100,7 +115,7 @@ export class TraccarClient {
     return cookie;
   }
 
-  private async get(path: string, query: Record<string, string> = {}): Promise<unknown> {
+  private async get(path: string, query: Record<string, string> = {}, bodyLimit?: number): Promise<unknown> {
     const params = new URLSearchParams(query).toString();
     const target = params ? `${path}?${params}` : path;
     for (let refresh = 0; ; refresh++) {
@@ -108,7 +123,7 @@ export class TraccarClient {
       try {
         return await this.retry(() => this.exchange(target, {
           headers: { Accept: 'application/json', Cookie: cookie },
-        }));
+        }, false, bodyLimit));
       } catch (error) {
         if (!(error instanceof TraccarError) || error.code !== 'AUTHENTICATION') throw error;
         // A late 401 for an old cookie must not invalidate a newer login.
@@ -128,7 +143,7 @@ export class TraccarClient {
     }
   }
 
-  private async exchange(path: string, init: RequestInit, login = false): Promise<unknown> {
+  private async exchange(path: string, init: RequestInit, login = false, bodyLimit?: number): Promise<unknown> {
     const signal = AbortSignal.timeout(this.#config.timeoutMs);
     try {
       const response = await this.#dependencies.fetch(`${this.#config.baseUrl}${path}`, {
@@ -145,7 +160,7 @@ export class TraccarClient {
         if (!cookie || cookie === 'JSESSIONID=') throw new TraccarError('INVALID_RESPONSE');
         return cookie;
       }
-      const value: unknown = await response.json();
+      const value: unknown = bodyLimit === undefined ? await response.json() : await boundedJson(response, bodyLimit);
       return value;
     } catch (error) {
       if (error instanceof TraccarError) throw error;
@@ -154,6 +169,32 @@ export class TraccarClient {
       // Deliberately omit upstream body, URL, credentials and network error cause.
       throw new TraccarError('NETWORK', true);
     }
+  }
+}
+
+async function boundedJson(response: Response, limit: number): Promise<unknown> {
+  if (response.body === null) throw new TraccarError('INVALID_RESPONSE');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let length = 0;
+  let json = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const bytes: unknown = chunk.value;
+      if (!(bytes instanceof Uint8Array)) throw new TraccarError('INVALID_RESPONSE');
+      length += bytes.byteLength;
+      if (length > limit) {
+        await reader.cancel().catch(() => undefined);
+        throw new TraccarError('INVALID_RESPONSE');
+      }
+      json += decoder.decode(bytes, { stream: true });
+    }
+    const value: unknown = JSON.parse(json + decoder.decode());
+    return value;
+  } finally {
+    reader.releaseLock();
   }
 }
 

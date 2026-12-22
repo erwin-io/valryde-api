@@ -1,0 +1,11 @@
+# Admin GPS position history
+
+The server-only endpoint is `GET /api/admin/tracking/jeepneys/:jeepneyId/history`. It requires an active verified Admin session and a valid jeepney. Do not call Traccar from Web Admin. This feature does not publish realtime updates or provide deviation-event history.
+
+- Query: `from`, `to` (RFC 3339 date-times with explicit timezone; maximum span 24 hours), optional `limit` (1–250, default 100) and `offset` (0–12000, default 0).
+- Success: `{ "positions": [], "nextOffset": null }` (when empty). Positions contain only jeepney ID, latitude, longitude, fix/device/server times, speed in km/h, and heading. No raw provider IDs, provider credentials, cookies, or upstream URLs. Responses are not cached.
+- Date scope is limited to the current active, installed and verified mapping, never before its creation. Invalid fixes and fixes received by the provider before the mapping are omitted. A mapping changed during the read makes the request unavailable rather than returning old data.
+- An accessible vehicle without a verified mapping, a wholly pre-mapping date window, or a provider response with no matching valid fixes yields an empty 200. A missing provider device for an otherwise configured mapping, disabled or invalid configuration, provider outage, invalid provider response, or excessive result yields sanitized `503 TRACKING_HISTORY_UNAVAILABLE`, not an empty result. Unknown vehicle with the provider enabled yields 404. Use a shorter time range if a dense request exceeds 4 MiB or 12,000 upstream positions; partial upstream results are not returned.
+- The provider remains the raw GPS history authority. This uses its bounded time-range query, then sorts by fix time (provider record ID privately breaks ties) and pages locally. Use a fixed past window for multiple pages; a changing provider dataset is not a transactional snapshot.
+
+Enable only when approved server-side credentials are ready: set `TRACCAR_ADMIN_HISTORY_ENABLED=true` and the validated `TRACCAR_BASE_URL`, `TRACCAR_EMAIL`, `TRACCAR_PASSWORD` environment variables. Remote hosts must use HTTPS. Use only a scoped, read-only service account and deployment secrets; do not put credentials in the browser or in source. Invalid or absent configuration disables this optional endpoint without preventing other API features from starting.

@@ -107,6 +107,70 @@ describe('authentication and RBAC', () => {
     expect(profile.json<{ user: { email: string } }>().user.email).toBe('commuter@example.com');
   });
 
+  it('allows only Admins to invite and edit Operator accounts without setting a password', async () => {
+    const url = '/api/admin/operators/invitations';
+    const payload = { email: 'invited@example.com', displayName: ' Invited Operator ' };
+    expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+    const normal = await registeredLogin();
+    expect((await app.inject({ method: 'POST', url, payload, headers: {
+      authorization: `Bearer ${normal.accessToken}`,
+    } })).statusCode).toBe(403);
+
+    const admin = await repository.createUser({
+      email: 'operator-admin@example.com', passwordHash: null, displayName: 'Administrator',
+      role: 'COMMUTER', emailVerifiedAt: new Date(),
+    });
+    const elevated = await repository.addRole(admin.id, 'ADMIN');
+    const headers = { authorization: `Bearer ${app.jwt.sign({
+      sub: admin.id, type: 'access', ver: elevated.credentialsVersion, roles: elevated.roles,
+    })}` };
+    const attemptedRole = await app.inject({ method: 'POST', url, headers,
+      payload: { email: 'fixed-role@example.com', displayName: 'Fixed Role', role: 'ADMIN' },
+    });
+    expect(attemptedRole.statusCode).toBe(201);
+    expect(attemptedRole.json()).toMatchObject({ user: { roles: ['OPERATOR'] } });
+    expect((await app.inject({ method: 'POST', url, headers, payload: { ...payload, displayName: '  ' } })).statusCode).toBe(400);
+    const invitation = await app.inject({ method: 'POST', url, headers, payload });
+    expect(invitation.statusCode).toBe(201);
+    const response = invitation.json<{ user: { id: string; displayName: string; roles: string[]; emailVerified: boolean }; verificationEmail: string }>();
+    expect(response).toMatchObject({
+      user: { displayName: 'Invited Operator', roles: ['OPERATOR'], emailVerified: false },
+      verificationEmail: 'SUBMITTED',
+    });
+    expect((await repository.findUserById(response.user.id))?.passwordHash).toBeNull();
+    expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(409);
+
+    const verification = notifications.sent.find((item) => item.email === payload.email);
+    expect(verification?.type).toBe('VERIFY_EMAIL');
+    expect((await app.inject({ method: 'POST', url: '/api/auth/verify-email',
+      payload: { token: verification?.token },
+    })).statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: '/api/auth/forgot-password', payload: { email: payload.email } });
+    const reset = notifications.sent.find((item) => item.email === payload.email && item.type === 'RESET_PASSWORD');
+    expect((await app.inject({ method: 'POST', url: '/api/auth/reset-password',
+      payload: { token: reset?.token, password: 'invited-operator-strong-password' },
+    })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'POST', url: '/api/auth/login',
+      payload: { email: payload.email, password: 'invited-operator-strong-password' },
+    })).statusCode).toBe(200);
+
+    const edit = await app.inject({ method: 'PATCH', url: `/api/admin/operators/accounts/${response.user.id}`,
+      headers, payload: { displayName: 'Updated Operator' },
+    });
+    expect(edit.statusCode).toBe(200);
+    expect(edit.json()).toMatchObject({ user: { displayName: 'Updated Operator', emailVerified: true } });
+    expect((await app.inject({ method: 'PATCH', url: `/api/admin/operators/accounts/${admin.id}`,
+      headers, payload: { displayName: 'Must not update' },
+    })).statusCode).toBe(404);
+
+    notifications.fail = true;
+    const unavailable = await app.inject({ method: 'POST', url, headers,
+      payload: { email: 'outage@example.com', displayName: 'Waiting Operator' },
+    });
+    expect(unavailable.statusCode).toBe(201);
+    expect(unavailable.json()).toMatchObject({ verificationEmail: 'NOT_SUBMITTED', user: { emailVerified: false } });
+  });
+
   it('rotates refresh tokens and revokes the family when an old token is replayed', async () => {
     const tokens = await registeredLogin();
     const firstRefresh = await app.inject({

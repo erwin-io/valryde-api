@@ -36,10 +36,12 @@ describeDatabase('tracking eligibility with PostgreSQL', () => {
       const imei = randomUUID().replaceAll(/[^0-9]/g, '').padEnd(15, '0').slice(0, 15);
       await client.query('INSERT INTO gps_devices(id, imei, serial_number) VALUES ($1, $2, $3)', [gpsId, imei, uniqueId]);
       await client.query(
-        `INSERT INTO traccar_device_mappings(gps_setup_request_id, gps_device_id, jeepney_id, traccar_unique_id, mapped_by_user_id)
-         VALUES ($1, $2, $3, $4, $5)`, [requestId, gpsId, jeepneyId, uniqueId, userId]);
+        `INSERT INTO traccar_device_mappings(gps_setup_request_id, gps_device_id, jeepney_id, traccar_unique_id, mapped_by_user_id, mapped_at)
+         VALUES ($1, $2, $3, $4, $5, '2026-10-19T00:00:00.123456Z')`, [requestId, gpsId, jeepneyId, uniqueId, userId]);
       const mappings = new PgTrackingMappingRepository(client);
       expect(await mappings.uniqueIdForJeepney(jeepneyId)).toBe(uniqueId);
+      const current = await mappings.currentMappingForJeepney(jeepneyId);
+      expect(current?.mappedAt).toBe('2026-10-19T00:00:00.124Z');
       expect(await mappings.uniqueIdForJeepney(randomUUID())).toBeNull();
       await client.query("UPDATE gps_setup_requests SET verification_status = 'FAILED' WHERE id = $1", [requestId]);
       expect(await mappings.uniqueIdForJeepney(jeepneyId)).toBeNull();

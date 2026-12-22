@@ -9,7 +9,7 @@ import { ApiError } from '../lib/api-error.js';
 import { randomToken, tokenHash } from '../lib/crypto.js';
 import type { IdentityRepository } from '../repositories/identity-repository.js';
 import type { GoogleIdentityService } from './google-identity-service.js';
-import type { NotificationService } from './notification-service.js';
+import { DisabledNotificationService, type NotificationService } from './notification-service.js';
 
 export interface ClientContext {
   userAgent: string | null;
@@ -67,6 +67,27 @@ export class AuthService {
     });
     await this.issueChallenge(user, 'VERIFY_EMAIL', false, true);
     return toPublicUser(user);
+  }
+
+  async inviteOperator(actor: User, input: { email: string; displayName: string }): Promise<{
+    user: ReturnType<typeof toPublicUser>;
+    verificationEmail: 'SUBMITTED' | 'NOT_SUBMITTED';
+  }> {
+    const user = await this.repository.createUser({
+      email: normalizeEmail(input.email),
+      displayName: input.displayName.trim(),
+      passwordHash: null,
+      role: 'OPERATOR',
+    });
+    await this.repository.writeAudit({
+      actorUserId: actor.id,
+      action: 'OPERATOR_INVITED',
+      entityType: 'USER',
+      entityId: user.id,
+    });
+    const submitted = !(this.notifications instanceof DisabledNotificationService)
+      && await this.issueChallenge(user, 'VERIFY_EMAIL', false, true);
+    return { user: toPublicUser(user), verificationEmail: submitted ? 'SUBMITTED' : 'NOT_SUBMITTED' };
   }
 
   async verifyEmail(token: string): Promise<ReturnType<typeof toPublicUser>> {

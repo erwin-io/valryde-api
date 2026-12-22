@@ -150,6 +150,16 @@ describe('Traccar REST/session adapter', () => {
     await expect(missing.client.devices()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
+  it('rejects oversized position history bytes and records without returning a partial view', async () => {
+    const { fetch, client, sleep } = fixture();
+    fetch.mockResolvedValueOnce(login())
+      .mockResolvedValueOnce(new Response(' '.repeat(4 * 1024 * 1024 + 1)))
+      .mockResolvedValueOnce(Response.json(Array.from({ length: 12001 }, () => position)));
+    await expect(client.history(7, range)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(client.history(7, range)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it('validates history bounds before contacting Traccar', async () => {
     const { client, fetch } = fixture();
     await expect(client.history(7, { from: range.to, to: range.from })).rejects.toThrow('ordered');

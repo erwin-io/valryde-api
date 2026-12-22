@@ -42,10 +42,33 @@ jobs:
           cache: npm
       - name: Generate ephemeral JWT signing secret
         shell: bash
-        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+        run: |
+          jwt=$(openssl rand -hex 32)
+          echo "::add-mask::$jwt"
+          printf 'JWT_SECRET=%s\n' "$jwt" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run db:migrate
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm --prefix realtime ci
+      - run: npm --prefix realtime test
+      - name: Verify Fastify auth and native fanout after PostgreSQL commit
+        shell: bash
+        env:
+          CONFIRM_VALRYDE_WS_SMOKE: disposable
+          DATABASE_URL: postgresql://postgres@127.0.0.1:15458/valryde_ws_smoke
+        run: |
+          set -euo pipefail
+          docker run --detach --rm --network host --name valryde-wss-smoke-postgis \
+            -e POSTGRES_USER=postgres -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=valryde_ws_smoke \
+            -e PGPORT=15458 postgis/postgis:16-3.4 -c listen_addresses=127.0.0.1 -c port=15458
+          trap 'docker rm --force valryde-wss-smoke-postgis >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..40}; do
+            if pg_isready -h 127.0.0.1 -p 15458 -U postgres -d valryde_ws_smoke >/dev/null; then break; fi
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 15458 -U postgres -d valryde_ws_smoke
+          npm run db:migrate
+          node --test realtime/hosted-smoke.ci.mjs
