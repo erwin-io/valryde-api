@@ -6,25 +6,68 @@ import { ApiError } from '../src/lib/api-error.js';
 import { adminComponentHealthRoutes } from '../src/routes/admin-component-health-routes.js';
 
 describe('Admin infrastructure APIs', () => {
-  it('does not infer Traccar readiness from database or writer health', async () => {
+  it('reports the Bridge-observed Traccar connection separately from a direct REST probe', async () => {
     const { app } = boot();
-    const query = vi.fn().mockResolvedValue({ rows: [{ ready: true }] });
-    const provider = vi.fn().mockRejectedValue(new Error('provider details stay private'));
-    await app.register(adminComponentHealthRoutes, { pool: { query } as unknown as pg.Pool, traccarProbe: provider });
+    const heartbeat = new Date();
+    const query = vi.fn().mockResolvedValue({ rows: [{ phase: 'RUNNING', heartbeat_at: heartbeat, lease_live: true }] });
+    await app.register(adminComponentHealthRoutes, { pool: { query } as unknown as pg.Pool });
     try {
-      const inspect = (role: string) => app.inject({ url: '/component-health', headers: { authorization: role } });
+      const inspect = (role?: string) => app.inject({ url: '/component-health', headers: role ? { authorization: role } : {} });
+      expect((await inspect()).statusCode).toBe(401);
       expect((await inspect('DRIVER')).statusCode).toBe(403);
       expect(query).not.toHaveBeenCalled();
       const ready = await inspect('ADMIN');
       expect(ready.statusCode).toBe(200);
-      expect(ready.json()).toMatchObject({ api: 'READY', database: 'READY', bridgeWriter: 'READY', traccarRest: 'NOT_READY' });
-      expect(ready.body).not.toContain('provider details');
+      expect(ready.headers['cache-control']).toBe('no-store');
+      expect(ready.json()).toMatchObject({
+        api: 'READY', database: 'READY', bridgeWriter: 'READY',
+        traccarConnection: 'READY', traccarRest: 'NOT_CONFIGURED', bridgeLastHeartbeatAt: heartbeat.toISOString(),
+      });
+      const leaseQuery = query.mock.calls[0]?.[0] as { text: string; query_timeout: number };
+      expect(leaseQuery.text).toContain("heartbeat_at>statement_timestamp()-interval '15 seconds'");
+      expect(leaseQuery.query_timeout).toBe(2500);
       query.mockRejectedValueOnce(new Error('db details stay private'));
       const down = await inspect('ADMIN');
       expect(down.statusCode).toBe(503);
-      expect(down.json()).toMatchObject({ api: 'READY', database: 'UNKNOWN', bridgeWriter: 'UNKNOWN' });
+      expect(down.json()).toMatchObject({
+        api: 'READY', database: 'UNKNOWN', bridgeWriter: 'UNKNOWN',
+        traccarConnection: 'UNKNOWN', bridgeLastHeartbeatAt: null, traccarRest: 'NOT_CONFIGURED',
+      });
       expect(down.body).not.toContain('db details');
-      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each(['AUTHENTICATING', 'CONNECTING', 'RECONCILING', 'BACKOFF', 'STOPPING', 'STOPPED'])(
+    'does not infer readiness from a fresh %s heartbeat', async (phase) => {
+      const { app } = boot();
+      const query = vi.fn().mockResolvedValue({ rows: [{ phase, heartbeat_at: new Date(), lease_live: true }] });
+      await app.register(adminComponentHealthRoutes, { pool: { query } as unknown as pg.Pool });
+      try {
+        const result = await app.inject({ url: '/component-health', headers: { authorization: 'ADMIN' } });
+        expect(result.statusCode).toBe(200);
+        expect(result.json()).toMatchObject({ database: 'READY', bridgeWriter: 'NOT_READY',
+          traccarConnection: 'NOT_READY', traccarRest: 'NOT_CONFIGURED' });
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
+  it('keeps stale Bridge evidence distinct from missing provider health', async () => {
+    const { app } = boot();
+    const heartbeat = new Date(Date.now() - 60_000);
+    const query = vi.fn().mockResolvedValue({ rows: [{ phase: 'RUNNING', heartbeat_at: heartbeat, lease_live: false }] });
+    await app.register(adminComponentHealthRoutes, { pool: { query } as unknown as pg.Pool });
+    try {
+      const inspect = () => app.inject({ url: '/component-health', headers: { authorization: 'ADMIN' } });
+      const stale = await inspect();
+      expect(stale.json()).toMatchObject({ database: 'READY', bridgeWriter: 'NOT_READY', traccarConnection: 'UNKNOWN',
+        bridgeLastHeartbeatAt: heartbeat.toISOString(), traccarRest: 'NOT_CONFIGURED' });
+      query.mockResolvedValueOnce({ rows: [] });
+      expect((await inspect()).json()).toMatchObject({ database: 'READY', bridgeWriter: 'NOT_READY',
+        traccarConnection: 'UNKNOWN', bridgeLastHeartbeatAt: null });
     } finally {
       await app.close();
     }

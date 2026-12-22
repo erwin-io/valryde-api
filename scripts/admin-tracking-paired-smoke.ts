@@ -14,6 +14,9 @@ import { developmentFixtureManifest as ids } from '../src/dev-fixtures/fixture-m
 import { seedDevelopmentFixtures } from '../src/services/development-fixture-service.js';
 
 const databaseUrl = checkedDatabaseUrl();
+const expectedDatabase = databaseUrl.pathname.slice(1);
+const writerRole = 'valryde_smoke_writer_' + randomBytes(5).toString('hex');
+let writerCreated = false;
 const bridgeDirectory = process.env.VALRYDE_BRIDGE_CHECKOUT;
 assert.ok(bridgeDirectory, 'Set VALRYDE_BRIDGE_CHECKOUT to the candidate Bridge checkout');
 const entrypoint = resolve(bridgeDirectory, 'src/bridge.js');
@@ -62,12 +65,15 @@ try {
   const safety = await pool.query<{ db: string; addr: string; schema: string; users: number; state: number }>(`
     SELECT current_database() AS db, host(inet_server_addr()) AS addr, current_schema() AS schema,
       (SELECT count(*)::int FROM users) AS users, (SELECT count(*)::int FROM vehicle_latest_states) AS state`);
-  assert.deepEqual(safety.rows[0], { db: 'valryde_test', addr: '127.0.0.1', schema: 'dbo', users: 0, state: 0 },
+  assert.deepEqual(safety.rows[0], { db: expectedDatabase, addr: '127.0.0.1', schema: 'dbo', users: 0, state: 0 },
     'Use a newly migrated, empty loopback valryde_test; the smoke seeds and writes synthetic tracking data');
   await seedDevelopmentFixtures(pool, {
-    environment: 'development', expectedDatabase: 'valryde_test', schema: 'dbo',
+    environment: 'development', expectedDatabase, schema: 'dbo',
     confirmation: 'SEED_VALRYDE_DEVELOPMENT_FIXTURES', password,
   });
+    // Exercise exact PostgreSQL sub-millisecond origin times and JS Date round-trip.
+  await pool.query("UPDATE traccar_device_mappings SET mapped_at=date_trunc('milliseconds',mapped_at)+interval '456 microseconds' WHERE id=$1",[ids.deviceMapping]);
+  await pool.query("UPDATE jeepneys SET tracking_context_changed_at=date_trunc('milliseconds',tracking_context_changed_at)+interval '789 microseconds' WHERE id=$1",[ids.jeepneys.activeA]);
   const mapping = await pool.query<{ traccar_unique_id: string }>(
     'SELECT traccar_unique_id FROM traccar_device_mappings WHERE id=$1', [ids.deviceMapping],
   );
@@ -77,13 +83,14 @@ try {
   // CI supplies a disposable PostgreSQL superuser solely to provision the same writer role used in deployment.
   const grant = await readFile(new URL('../db/grants/tracking_bridge_role.sql', import.meta.url), 'utf8');
   await pool.query(grant);
-  const role = await pool.query("SELECT 1 FROM pg_roles WHERE rolname='valryde_smoke_writer'");
+  const role = await pool.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [writerRole]);
   assert.equal(role.rowCount, 0, 'Use a clean PostgreSQL cluster so the temporary writer role cannot inherit existing grants');
   const writerPassword = randomBytes(32).toString('hex');
-  await pool.query(`CREATE ROLE valryde_smoke_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
-    NOBYPASSRLS PASSWORD '${writerPassword}'; GRANT valryde_tracking_bridge TO valryde_smoke_writer`);
+  await pool.query(`CREATE ROLE ${writerRole} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+    NOBYPASSRLS PASSWORD '${writerPassword}'; GRANT valryde_tracking_bridge TO ${writerRole}`);
   const writerUrl = new URL(databaseUrl);
-  writerUrl.username = 'valryde_smoke_writer';
+  writerCreated = true;
+  writerUrl.username = writerRole;
   writerUrl.password = writerPassword;
 
   await new Promise<void>((done, reject) => { server.once('error', reject).listen(0, '127.0.0.1', done); });
@@ -121,6 +128,7 @@ try {
     const { rows } = await pool.query("SELECT 1 FROM tracking_bridge_leases WHERE deployment_key='primary' AND phase='RUNNING' AND expires_at>clock_timestamp()");
     return socket !== undefined && !socket.destroyed && rows.length === 1;
   });
+  if (new Date().getUTCSeconds() === 59) await delay(1100);
   const clock = await pool.query<{ fix: Date }>("SELECT clock_timestamp() AS fix");
   const measured = clock.rows[0]?.fix.toISOString();
   assert.ok(measured, 'PostgreSQL time not available');
@@ -156,6 +164,21 @@ try {
   );
   assert.equal(durable.rows[0]?.traccar_position_id, String(point.id));
   assert.ok(!JSON.stringify(current).includes(syntheticTracker));
+  const second = { ...point, id: 905, fixTime: new Date(Date.parse(measured)+1).toISOString(),
+    serverTime: new Date(Date.parse(measured)+1).toISOString(), deviceTime: new Date(Date.parse(measured)+1).toISOString() };
+  const secondData = Buffer.from(JSON.stringify({ positions: [second] }));
+  frame.writeUInt16BE(secondData.length, 2);
+  socket.write(Buffer.concat([frame, secondData]));
+  await until('second genuine position persists in same minute', async () =>
+    (await pool.query<{ traccar_position_id: string }>('SELECT traccar_position_id FROM vehicle_latest_states WHERE jeepney_id=$1',[ids.jeepneys.activeA])).rows[0]?.traccar_position_id === '905');
+  const history = await fetch(apiBase + '/api/admin/tracking/jeepneys/' + ids.jeepneys.activeA + '/history?' +
+    new URLSearchParams({ from: new Date(Date.parse(measured)-60_000).toISOString(), to: new Date(Date.parse(measured)+60_000).toISOString() }).toString(),
+    { headers: admin });
+  assert.equal(history.status, 200);
+  const historyBody = await history.json() as { positions: Array<{ fixTime:string }> };
+  assert.equal(historyBody.positions.length, 1, 'actual Bridge writes only one retained sample for the same minute');
+  assert.equal(historyBody.positions[0]?.fixTime, measured);
+  console.log('Bridge sampled-history regression passed: sub-millisecond source mapping/context, real measured time and minute deduplication.');
   await until('Unchanged point expires and is not shown as current', async () => {
     const latest = await vehicle();
     return latest.locationStatus === 'LAST_KNOWN' && latest.availableUntil === null && latest.routeCompliance === 'UNKNOWN';
@@ -170,6 +193,7 @@ try {
   for (const connection of sockets) connection.destroy();
   if (server.listening) await new Promise<void>((done) => { server.close(() => done()); });
   await app.close();
+  if (writerCreated) await pool.query(`DROP ROLE ${writerRole}`);
   await pool.end();
 }
 
@@ -190,7 +214,7 @@ function checkedDatabaseUrl(): URL {
   assert.ok(raw, 'TEST_DATABASE_URL is required');
   const url = new URL(raw);
   assert.ok((url.protocol === 'postgres:' || url.protocol === 'postgresql:') && url.hostname === '127.0.0.1' &&
-    url.pathname === '/valryde_test' && url.search === '' && url.hash === '',
+    /^\/valryde_test(?:_history_[a-f0-9]{10})?$/.test(url.pathname) && url.search === '' && url.hash === '',
   'The paired smoke only uses a loopback PostgreSQL valryde_test with no URL options');
   return url;
 }

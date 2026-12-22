@@ -3,8 +3,7 @@ import type pg from 'pg';
 import type { User } from '../domain/identity.js';
 import { ApiError } from '../lib/api-error.js';
 import { TrackingVisibilityService } from '../services/tracking-visibility-service.js';
-import { loadTraccarConfig } from './traccar-config.js';
-import { type HistoryRange, TraccarClient, type TraccarDevice, TraccarError, validateHistoryRange } from './traccar-client.js';
+import { type HistoryRange, type TraccarClient, type TraccarDevice, TraccarError, validateHistoryRange } from './traccar-client.js';
 
 interface CurrentMapping { id: string; uniqueId: string; mappedAt: string }
 
@@ -108,15 +107,66 @@ export class TrackingHistoryService {
   }
 }
 
-// Absence/misconfiguration disables only this optional integration, never API startup.
-export function configureAdminTrackingHistory(pool: pg.Pool, source = process.env): TrackingHistoryService | undefined {
-  if (source.TRACCAR_ADMIN_HISTORY_ENABLED !== 'true') return undefined;
-  try {
-    const client = new TraccarClient(loadTraccarConfig(source));
-    return new TrackingHistoryService(new TrackingVisibilityService(pool), new PgTrackingMappingRepository(pool), client);
-  } catch {
-    return undefined;
+// MVP #18/#67 uses sampled Bridge checkpoints already written to VALRYDE.
+// Raw Traccar retrieval remains a separate, deferred provider integration.
+export class SampledTrackingHistoryService {
+  constructor(
+    private readonly pool: Pick<pg.Pool, 'query'>,
+    private readonly visibility: Pick<TrackingVisibilityService, 'assertCanReadPrivateTracking'>,
+    private readonly mappings: Pick<PgTrackingMappingRepository, 'currentMappingForJeepney'>,
+  ) {}
+
+  async history(actor: User, jeepneyId: string, requested: HistoryRange) {
+    if (actor.status !== 'ACTIVE') throw new ApiError(403, 'FORBIDDEN', 'This role cannot view tracking history');
+    try { validateHistoryRange(requested); } catch {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'An ordered ISO time range is required');
+    }
+    if (Date.parse(requested.to) - Date.parse(requested.from) > 24 * 60 * 60 * 1000) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Request at most 24 hours of GPS history');
+    }
+    try {
+      await this.visibility.assertCanReadPrivateTracking(actor, jeepneyId);
+      const mapping = await this.mappings.currentMappingForJeepney(jeepneyId);
+      if (mapping === null || Date.parse(requested.to) < Date.parse(mapping.mappedAt)) {
+        // An empty vehicle history still requires the sampled-history schema to be deployed.
+        await this.pool.query('SELECT 1 FROM vehicle_tracking_history_samples WHERE false');
+        return [];
+      }
+      const from = Date.parse(mapping.mappedAt) > Date.parse(requested.from) ? mapping.mappedAt : requested.from;
+      const result = await this.pool.query<{
+        latitude: number; longitude: number; fix_time: Date; device_time: Date; server_time: Date;
+        speed_kph: number; heading: number;
+      }>(
+        `SELECT latitude, longitude, fix_time, device_time, server_time, speed_kph, heading
+         FROM vehicle_tracking_history_samples
+         WHERE jeepney_id = $1 AND mapping_id = $2 AND mapping_mapped_at <= $3::timestamptz
+           AND fix_time BETWEEN $4::timestamptz AND $5::timestamptz
+           AND server_time >= $3::timestamptz
+         ORDER BY fix_time
+         LIMIT 1442`, [jeepneyId, mapping.id, mapping.mappedAt, from, requested.to],
+      );
+      await this.visibility.assertCanReadPrivateTracking(actor, jeepneyId);
+      const current = await this.mappings.currentMappingForJeepney(jeepneyId);
+      if (current?.id !== mapping.id || current.uniqueId !== mapping.uniqueId || current.mappedAt !== mapping.mappedAt) {
+        throw new TraccarError('UNAVAILABLE');
+      }
+      // A 24h inclusive range overlaps at most 1441 UTC minute buckets.
+      // Never silently truncate an anomalous result.
+      if (result.rows.length > 1441) throw new TraccarError('INVALID_RESPONSE');
+      return result.rows.map((row) => ({
+        jeepneyId, latitude: row.latitude, longitude: row.longitude,
+        fixTime: row.fix_time.toISOString(), deviceTime: row.device_time.toISOString(),
+        serverTime: row.server_time.toISOString(), speedKph: row.speed_kph, heading: row.heading,
+      }));
+    } catch (error) {
+      if (error instanceof ApiError || error instanceof TraccarError) throw error;
+      throw new TraccarError('UNAVAILABLE');
+    }
   }
+}
+
+export function configureAdminTrackingHistory(pool: pg.Pool): SampledTrackingHistoryService {
+  return new SampledTrackingHistoryService(pool, new TrackingVisibilityService(pool), new PgTrackingMappingRepository(pool));
 }
 
 function inRange(time: string, range: HistoryRange): boolean {

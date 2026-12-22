@@ -5,12 +5,14 @@ import { Type } from 'typebox';
 
 import { OpenApiTags } from '../openapi.js';
 import { ErrorSchema } from '../schemas/common.js';
-import { TraccarClient } from '../tracking/traccar-client.js';
-import { loadTraccarConfig } from '../tracking/traccar-config.js';
 
 type Status = 'READY' | 'NOT_READY' | 'NOT_CONFIGURED' | 'UNKNOWN';
-type Probe = () => Promise<void>;
-interface Options { pool: Pick<pg.Pool, 'query'>; traccarProbe?: Probe }
+interface Options { pool: Pick<pg.Pool, 'query'> }
+interface LeaseObservation {
+  phase: string;
+  heartbeat_at: Date | null;
+  lease_live: boolean;
+}
 const status = Type.Union([
   Type.Literal('READY'), Type.Literal('NOT_READY'), Type.Literal('NOT_CONFIGURED'), Type.Literal('UNKNOWN'),
 ]);
@@ -19,56 +21,53 @@ const health = Type.Object({
   api: Type.Literal('READY'),
   database: status,
   bridgeWriter: status,
-  traccarRest: status,
+  traccarConnection: status,
+  bridgeLastHeartbeatAt: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+  // Keep the old field for existing clients; this MVP never probes private Traccar from the hosted API.
+  traccarRest: Type.Literal('NOT_CONFIGURED'),
 });
 
 export const adminComponentHealthRoutes: FastifyPluginAsync<Options> = async (instance, options) => {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
-  const configured = options.traccarProbe !== undefined || process.env.TRACCAR_ADMIN_HISTORY_ENABLED === 'true';
-  let traccarProbe = options.traccarProbe;
-  if (configured && traccarProbe === undefined) {
-    try {
-      const traccar = new TraccarClient({ ...loadTraccarConfig(), timeoutMs: 1_500, maxRetries: 0 });
-      traccarProbe = () => traccar.checkServer();
-    } catch {
-      // Keep unrelated Admin routes available. The status will be NOT_READY, without config details.
-    }
-  }
-  let previousProbe: { at: number; result: Promise<Status> } | undefined;
-  function providerStatus(): Promise<Status> {
-    if (!configured) return Promise.resolve('NOT_CONFIGURED');
-    if (traccarProbe === undefined) return Promise.resolve('NOT_READY');
-    const at = Date.now();
-    if (previousProbe !== undefined && at - previousProbe.at < 10_000) return previousProbe.result;
-    const result = traccarProbe().then<Status, Status>(() => 'READY', () => 'NOT_READY');
-    previousProbe = { at, result };
-    return result;
-  }
   app.get('/component-health', {
     preHandler: app.requireRoles('ADMIN'),
     schema: {
       tags: [OpenApiTags.system],
       operationId: 'getAdminComponentHealth', summary: 'Check Admin system component health',
-      description: 'Reports separate application database, Bridge writer lease and authenticated Traccar REST checks. It does not certify a physical tracker or realtime client delivery.',
+      description: 'Reports the application database, the Bridge writer lease, and the Traccar connection state observed through its fresh Bridge heartbeat. It does not directly probe the Traccar server or certify physical trackers or realtime client delivery.',
       security: [{ bearerAuth: [] }],
       response: { 200: health, 401: ErrorSchema, 403: ErrorSchema, 503: health },
     },
   }, async (_request, reply) => {
     reply.header('cache-control', 'no-store');
-    const checkedAt = new Date().toISOString();
-    const traccarRest = providerStatus();
     const leaseQuery = {
-      text: `SELECT EXISTS (
-        SELECT 1 FROM tracking_bridge_leases WHERE deployment_key='primary'
-          AND phase='RUNNING' AND owner_id IS NOT NULL AND expires_at>statement_timestamp()
-      ) AS ready`,
+      // The Bridge heartbeats every five seconds and extends its lease by fifteen seconds.
+      // Its phase RUNNING follows an authenticated socket connection and REST reconciliation.
+      // Use the database clock rather than inferring provider status from old positions.
+      text: `SELECT phase, heartbeat_at, (
+        owner_id IS NOT NULL AND expires_at>statement_timestamp()
+        AND heartbeat_at>statement_timestamp()-interval '15 seconds'
+        AND heartbeat_at<=statement_timestamp()
+      ) AS lease_live
+      FROM tracking_bridge_leases WHERE deployment_key='primary'`,
       query_timeout: 2_500,
     };
-    const result = await options.pool.query<{ ready: boolean }>(leaseQuery).catch(() => null);
+    const result = await options.pool.query<LeaseObservation>(leaseQuery).catch(() => null);
+    const checkedAt = new Date().toISOString();
     if (result === null) return reply.code(503).send({
-      checkedAt, api: 'READY', database: 'UNKNOWN', bridgeWriter: 'UNKNOWN', traccarRest: await traccarRest,
+      checkedAt, api: 'READY', database: 'UNKNOWN', bridgeWriter: 'UNKNOWN',
+      traccarConnection: 'UNKNOWN', bridgeLastHeartbeatAt: null, traccarRest: 'NOT_CONFIGURED',
     });
-    return reply.code(200).send({ checkedAt, api: 'READY', database: 'READY',
-      bridgeWriter: result.rows[0]?.ready === true ? 'READY' : 'NOT_READY', traccarRest: await traccarRest });
+    const lease = result.rows[0];
+    const live = lease?.lease_live === true;
+    const running = live && lease.phase === 'RUNNING';
+    const heartbeat = lease?.heartbeat_at;
+    const traccarConnection: Status = !live ? 'UNKNOWN' : running ? 'READY' : 'NOT_READY';
+    return reply.code(200).send({
+      checkedAt, api: 'READY', database: 'READY',
+      bridgeWriter: running ? 'READY' : 'NOT_READY',
+      traccarConnection, bridgeLastHeartbeatAt: heartbeat instanceof Date && Number.isFinite(heartbeat.getTime())
+        ? heartbeat.toISOString() : null, traccarRest: 'NOT_CONFIGURED',
+    });
   });
 };

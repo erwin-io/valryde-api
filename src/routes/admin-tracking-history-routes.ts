@@ -27,8 +27,8 @@ export const adminTrackingHistoryRoutes: FastifyPluginAsync<{
     preHandler: fastify.requireRoles('ADMIN'),
     schema: {
       tags: [OpenApiTags.trackingHistory], operationId: 'getAdminJeepneyPositionHistory',
-      summary: 'Read recent GPS position history for one jeepney',
-      description: 'ADMIN only. At most 24 hours per request. A successful empty page is distinct from unavailable history.',
+      summary: 'Read sampled GPS position history for one jeepney',
+      description: 'ADMIN only. Retained genuine Bridge checkpoints (up to one per UTC minute). At most 24 hours per request. Empty is distinct from unavailable history.',
       security: [{ bearerAuth: [] }],
       params: Type.Object({ jeepneyId: Type.String({ format: 'uuid' }) }),
       querystring: Type.Object({

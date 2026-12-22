@@ -1,5 +1,21 @@
 # VALRYDE — Agent B Status
 
+## Sampled history precision regression (2026-12-23, Philippine time)
+
+- Real Bridge cutover acceptance identified zero history samples when PostgreSQL mapping/context timestamps contain microseconds and the Bridge preserves only milliseconds in JS Date. Added unapplied follow-up migration 012 (011 untouched): exact DB origin or precise millisecond truncation only; exact authoritative cutoffs and mapping timestamp stored; unchanged IDs, context version, writer lease and dedupe. API already uses conservative ceiling of mapping cutoff and safely reads the exact stored timestamp.
+- Dedicated disposable local database migrated 001–012; 9/9 real SQL regression tests passed. Added microsecond fixture with a pre-cutoff millisecond rejection and exact stored timestamp check. Actual native Bridge paired test verified two genuine same-minute fixes, one sample with original measured time through authenticated API. No production or hosted change, no new service, no Bridge code change. Typecheck passed. Tech Lead to coordinate migration and cutover rerun.
+
+## Sampled MVP history #18/#67 (2026-12-23, Philippine time)
+
+- Owner revised acceptance: human-readable 60-second GPS checkpoint history from existing Bridge-created application DB data, not raw Traccar telemetry; no new tunnel/service or Bridge code change. Full telemetry is deferred.
+- Migration 011 adds a one-per-vehicle/mapping/UTC-minute capture trigger over committed accepted fresh checkpoints, retaining measured fix/device/server timestamps. Existing restricted Bridge role gets no new grants; current live state, lease/fence, event persistence and WebSocket triggers remain unchanged. The deployed Bridge's every-fix SQL mode remains unchanged: history rows are bounded independently, not a claim that the adaptive 60-second durable writer is deployed or that database write volume was reduced.
+- Admin history uses a bounded local SQL reader with current verified mapping and RBAC, status/mapping recheck, no provider IDs, no direct Traccar calls, no raw-data backfill. Missing schema/database failure is unavailable, not empty. No additional credentials.
+- Local main baseline 4bf7289. Files: migrations/011_sampled_tracking_history.sql, src/tracking/tracking-history-service.ts, src/routes/admin-tracking-history-routes.ts, docs/tracking/ADMIN_POSITION_HISTORY.md, test/pg-sampled-tracking-history.integration.test.ts and test/sampled-tracking-history-service.test.ts.
+- Targeted lint/typecheck pass. Three unit/API suites 23/23 passed. Disposable local PostgreSQL/PostGIS DB migrated 001–011; real sampled-history, tracking schema and mobile tracking integration suites 9/9 passed. Restricted Bridge role wrote committed checkpoint state through trigger; direct history-table access denied. Verified no duplicate minute, repeat, invalid/pre-mapping/status-only or rolled-back sample, current mapping/RBAC, and genuine timestamps. Temporary database removed. No hosted database writes/test seed, no physical GPS proof.
+- READY_FOR_REVIEW on existing local main, no commit/push by Agent B. Tech Lead coordinates health work, owner-controlled local and Neon migration deployment then main CI/Vercel hosted history API/browser verification before marking #18/#67 complete.
+
+
+
 ## Adaptive tracking cloud evidence (2026-12-22 PH time, latest)
 
 - ID #19 still IN_PROGRESS; do not mark production checkpoint cutover or full system acceptance complete.
