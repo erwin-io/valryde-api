@@ -5,9 +5,10 @@ Initializes explicitly selected VALRYDE database tasks.
 BootstrapAdmin invokes the existing audited, transactional first-admin CLI.
 An existing active verified Admin with the same email is left unchanged.
 It never resets that account's password or upgrades a different account.
-The database connection is prompted securely. Editable Admin defaults are
-created once in a gitignored per-target local JSON file; they are never
-committed or echoed. Other .env files remain unchanged.
+The database connection is prompted securely. Admin seed values come from
+ADMIN_BOOTSTRAP_EMAIL, ADMIN_BOOTSTRAP_DISPLAY_NAME and ADMIN_BOOTSTRAP_PASSWORD
+in the ignored local .env (or explicit parameters). They are never committed
+or echoed. The script does not modify .env.
 Run npm ci and database migrations against the intended database beforehand.
 .EXAMPLE
 .\scripts\Initialize-Valryde.ps1 -Target Local -Step BootstrapAdmin
@@ -102,63 +103,36 @@ function Assert-DatabaseTarget {
 }
 
 function Get-AdminSeedSettings {
-    param([Parameter(Mandatory)][string] $Kind)
-    $fileName = '.env.admin-seed.' + $Kind.ToLowerInvariant() + '.local.json'
-    $filePath = Join-Path (Get-Location).Path $fileName
-    & git check-ignore --quiet -- $fileName
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Admin seed settings must be gitignored and untracked.'
-    }
-    if (-not (Test-Path -LiteralPath $filePath)) {
-        $bytes = New-Object byte[] 32
-        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-        $initial = [ordered]@{
-            AdminEmail = 'admin@valryde.test'
-            AdminDisplayName = 'Admin'
-            AdminPassword = ([Convert]::ToBase64String($bytes) + 'Aa1!')
-        }
-        [Array]::Clear($bytes, 0, $bytes.Length)
-        $stream = $null
-        try {
-            $stream = [IO.File]::Open($filePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            if ($env:OS -ne 'Windows_NT') {
-                & chmod 600 $filePath
-                if ($LASTEXITCODE -ne 0) { throw 'Could not restrict permissions on local seed settings.' }
-            }
-            $json = $initial | ConvertTo-Json
-            $data = [Text.UTF8Encoding]::new($false).GetBytes($json)
-            try { $stream.Write($data, 0, $data.Length) }
-            finally { [Array]::Clear($data, 0, $data.Length) }
-        }
-        finally {
-            if ($null -ne $stream) { $stream.Dispose() }
-            $initial.Clear()
-            $json = $null
-        }
+    # Parse dotenv data rather than evaluating it as PowerShell code.
+    $filePath = Join-Path (Get-Location).Path '.env'
+    & git check-ignore --quiet -- '.env'
+    if ($LASTEXITCODE -ne 0) { throw 'The Admin settings must be in the gitignored local .env file.' }
+    if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+        throw 'Create the local .env file and configure ADMIN_BOOTSTRAP_EMAIL, ADMIN_BOOTSTRAP_DISPLAY_NAME and ADMIN_BOOTSTRAP_PASSWORD.'
     }
     $item = Get-Item -LiteralPath $filePath -Force
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Admin seed settings must be an ordinary local file.'
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'The local .env must be an ordinary file.'
     }
-    try { $settings = Get-Content -LiteralPath $filePath -Raw | ConvertFrom-Json }
-    catch { throw 'Admin seed settings contain invalid JSON.' }
-    foreach ($field in @('AdminEmail', 'AdminDisplayName', 'AdminPassword')) {
-        if ($null -eq $settings -or
-            $null -eq $settings.PSObject.Properties[$field] -or
-            $settings.PSObject.Properties[$field].Value -isnot [string]) {
-            throw "Admin seed settings require a text value for $field."
-        }
-    }
+    $json = & node --input-type=module -e "import fs from 'node:fs'; import dotenv from 'dotenv'; const v=dotenv.parse(fs.readFileSync('.env')); process.stdout.write(JSON.stringify({AdminEmail:v.ADMIN_BOOTSTRAP_EMAIL??'',AdminDisplayName:v.ADMIN_BOOTSTRAP_DISPLAY_NAME??'',AdminPassword:v.ADMIN_BOOTSTRAP_PASSWORD??''}));"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read local Admin settings; run npm ci first.' }
+    try { $settings = $json | ConvertFrom-Json }
+    catch { throw 'Could not parse local Admin settings.' }
+    $json = $null
     return @{ FilePath = $filePath; Data = $settings }
 }
 
 function Invoke-BootstrapAdmin {
     param([Parameter(Mandatory)][hashtable] $Database)
-    $settings = Get-AdminSeedSettings -Kind $Target
+    $settings = Get-AdminSeedSettings
     if ([string]::IsNullOrWhiteSpace($AdminEmail)) { $AdminEmail = $settings.Data.AdminEmail }
     if ([string]::IsNullOrWhiteSpace($AdminDisplayName)) { $AdminDisplayName = $settings.Data.AdminDisplayName }
-    if ($null -eq $AdminPassword) { $AdminPassword = ConvertTo-SecureString $settings.Data.AdminPassword -AsPlainText -Force }
+    if ($null -eq $AdminPassword) {
+        if ([string]::IsNullOrEmpty($settings.Data.AdminPassword)) { throw 'Set ADMIN_BOOTSTRAP_PASSWORD in your local .env.' }
+        $AdminPassword = ConvertTo-SecureString $settings.Data.AdminPassword -AsPlainText -Force
+    }
+    if ([string]::IsNullOrWhiteSpace($AdminEmail)) { throw 'Set ADMIN_BOOTSTRAP_EMAIL in your local .env.' }
+    if ([string]::IsNullOrWhiteSpace($AdminDisplayName)) { throw 'Set ADMIN_BOOTSTRAP_DISPLAY_NAME in your local .env.' }
     Write-Host ('Admin email: {0}' -f $AdminEmail)
     Write-Host ('Editable local Admin settings: {0}' -f $settings.FilePath)
     $settings.Data.AdminPassword = $null
