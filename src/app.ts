@@ -13,6 +13,7 @@ import type pg from 'pg';
 
 import { configureAdminTrackingHistory } from './tracking/tracking-history-service.js';
 import type { ReadPrivateLive } from './tracking/adaptive-mobile-projection.js';
+import { createGatewayLiveReader } from './tracking/gateway-live-reader.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { createPool } from './db/pool.js';
 import { ApiError } from './lib/api-error.js';
@@ -249,15 +250,17 @@ export async function buildApp(options: BuildAppOptions) {
     prefix: '/api',
     geocoderService: options.geocoderService ?? geocoderService(options.config),
   });
+  const readLiveTracking = options.readLiveTracking ?? (options.config.trackingGatewayRead === undefined
+    ? undefined : createGatewayLiveReader(options.config.trackingGatewayRead));
   if (pool !== undefined) {
     await app.register(adminComponentHealthRoutes, { prefix: '/api/admin/system', pool });
     await app.register(adminGeofenceRoutes, { prefix: '/api', service: new AdminGeofenceService(pool) });
     await app.register(adminTrackingHistoryRoutes, { prefix: '/api', service: configureAdminTrackingHistory(pool) });
     await app.register(adminTrackingRoutes, { prefix: '/api/admin/tracking', pool,
-      ...(options.readLiveTracking === undefined ? {} : { readLive: options.readLiveTracking }),
+      ...(readLiveTracking === undefined ? {} : { readLive: readLiveTracking }),
     });
     await app.register(mobileTrackingRoutes, { prefix: '/api/tracking', pool,
-      ...(options.readLiveTracking === undefined ? {} : { readLive: options.readLiveTracking }),
+      ...(readLiveTracking === undefined ? {} : { readLive: readLiveTracking }),
     });
     await app.register(fleetRoutes, {
       prefix: '/api',

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { trackingGatewayReadConfig, type TrackingGatewayReadConfig } from './tracking/gateway-live-reader.js';
 
 export type Environment = 'development' | 'test' | 'production';
 
@@ -22,6 +23,7 @@ export interface AppConfig {
   email: EmailConfig;
   /** Absent means place search is disabled. */
   geocoder?: GeocoderConfig;
+  trackingGatewayRead?: TrackingGatewayReadConfig | undefined;
 }
 
 export type GeocoderConfig = { provider: 'disabled' } | { provider: 'photon'; photonBaseUrl: string };
@@ -123,6 +125,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       .filter(Boolean),
     email: emailConfig(source, environment(source.NODE_ENV)),
     geocoder: geocoderConfig(source, environment(source.NODE_ENV)),
+    trackingGatewayRead: trackingGatewayReadConfig(source, environment(source.NODE_ENV)),
   };
 }
 
