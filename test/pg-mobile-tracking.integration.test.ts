@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, it } from 'vitest';
 
+import { AdminTrackingReadService } from '../src/tracking/admin-tracking-read-service.js';
+import { projectAdaptiveMobile, type PrivateLiveRecord } from '../src/tracking/adaptive-mobile-projection.js';
 import { MobileTrackingReadService } from '../src/tracking/mobile-tracking-read-service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -92,8 +94,41 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await client.query(`UPDATE vehicle_latest_states SET fix_time = statement_timestamp() - interval '31 seconds',
       fresh_until = statement_timestamp() - interval '1 second' WHERE jeepney_id = $1`, [jeepney]);
     expect(await read.group(group, actor(owner, ['OPERATOR']))).toMatchObject({ availability: 'AVAILABLE', vehicles: [] });
+    // A physically stale durable checkpoint is not permission expiry.
+    // Redis data is independently checked against these current generations.
+    expect(await read.directionEntitlements(direction)).toMatchObject({ availability: 'AVAILABLE',
+      vehicles: [{jeepneyId: jeepney, directionId: direction}] });
+    expect(await read.groupEntitlements(group, actor(owner, ['OPERATOR']))).toMatchObject({ availability: 'AVAILABLE',
+      vehicles: [{jeepneyId: jeepney}] });
+    await expect(read.groupEntitlements(group, actor(otherOwner, ['OPERATOR']))).rejects.toMatchObject({statusCode:404});
+    const entitlement = await read.directionEntitlements(direction);
+    const e = entitlement.vehicles[0];
+    if (e === undefined) throw new Error('Missing fixture entitlement');
+    const hotFix = new Date(Date.parse(entitlement.snapshotAt) - 1_000);
+    const hot: PrivateLiveRecord = {
+      schemaVersion: 1, jeepneyId: jeepney, directionId: direction,
+      writerFence: e.writerFence, contextVersion: e.contextVersion, revision: '10',
+      routeCompliance: 'ON_ROUTE', commuterEligible: true, distanceM: 0,
+      trackerStatus:'ONLINE', motionStatus:'MOVING',
+      availableUntil: new Date(hotFix.getTime()+30_000).toISOString(),
+      position: {latitude:10.301,longitude:123.88,heading:90,speedKph:20,fixTime:hotFix.toISOString()},
+    };
+    const readHot = async () => new Map([[jeepney, hot]]);
+    expect(await projectAdaptiveMobile(entitlement,readHot)).toMatchObject({
+      availability:'AVAILABLE',vehicles:[{jeepneyId:jeepney,position:{latitude:10.301}}],
+    });
+    const admin = new AdminTrackingReadService(client,readHot);
+    expect(await admin.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'CURRENT',
+      stateRevision:'10',position:{latitude:10.301}}});
+    const outage = new AdminTrackingReadService(client,async()=>{throw new Error('fixture Redis outage');});
+    expect(await outage.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'LAST_KNOWN',
+      trackerStatus:'UNKNOWN',availableUntil:null}});
+
+
     await client.query("UPDATE tracking_bridge_leases SET phase = 'BACKOFF' WHERE deployment_key = 'primary'");
     expect(await read.group(group, actor(owner, ['OPERATOR']))).toMatchObject({ availability: 'UNAVAILABLE', vehicles: [] });
+    expect(await read.directionEntitlements(direction)).toMatchObject({availability:'UNAVAILABLE',vehicles:[]});
+
 
     await client.query("UPDATE transit_routes SET status = 'INACTIVE' WHERE id = $1", [route]);
     await expect(read.direction(direction)).rejects.toMatchObject({ statusCode: 404 });

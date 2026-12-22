@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type pg from 'pg';
+import type { ReadPrivateLive } from '../tracking/adaptive-mobile-projection.js';
 import { Type } from 'typebox';
 
 import { ApiError } from '../lib/api-error.js';
@@ -30,11 +31,11 @@ const response = {
   401: ErrorSchema, 403: ErrorSchema, 404: ErrorSchema, 422: ErrorSchema,
 };
 
-export const mobileTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'query'> }> = async (
-  instance, { pool },
+export const mobileTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'query'>; readLive?: ReadPrivateLive }> = async (
+  instance, { pool, readLive },
 ) => {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
-  const read = new MobileTrackingReadService(pool);
+  const read = new MobileTrackingReadService(pool, readLive);
   const tags = [OpenApiTags.liveTracking];
   const security = [{ bearerAuth: [] }];
   app.addHook('onSend', async (_request, reply) => { reply.header('cache-control', 'no-store'); });

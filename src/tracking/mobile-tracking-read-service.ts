@@ -1,5 +1,6 @@
 import type pg from 'pg';
 
+import { projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
 import { ApiError } from '../lib/api-error.js';
 
 const maximumVehicles = 1_000;
@@ -16,6 +17,10 @@ interface SnapshotRow {
   fix_time: Date | null;
   available_until: Date | null;
   compliance: 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN' | null;
+  writer_fence: string | null;
+  context_version: string | null;
+  lease_expires_at: Date | null;
+  corridor_m: number | null;
 }
 
 // Scope authorization, eligibility and snapshot clock share one database view.
@@ -35,7 +40,7 @@ const groupScope = `
           AND d.operator_id = g.operator_id AND d.status = 'ACTIVE'
       )))`;
 
-function snapshotSql(direction: boolean) {
+function snapshotSql(direction: boolean, entitlement = false) {
   return `
 WITH clock AS (SELECT statement_timestamp() AS now),
 scope AS (${direction ? directionScope : groupScope}),
@@ -47,11 +52,13 @@ lease AS (
 candidates AS (
   SELECT j.id AS jeepney_id, s.route_direction_id AS direction_id, s.latitude, s.longitude,
     s.heading, s.fix_time, LEAST(s.fresh_until, lease.expires_at) AS available_until,
-    s.route_compliance AS compliance
+    s.route_compliance AS compliance, s.writer_fence::text AS writer_fence,
+    s.context_version::text AS context_version, lease.expires_at AS lease_expires_at,
+    ${direction ? 'scope.corridor_m' : 'NULL::integer'} AS corridor_m
   FROM scope
   ${direction ? `
-  JOIN vehicle_latest_states s ON s.route_direction_id = scope.id AND s.route_compliance = 'ON_ROUTE'
-    AND s.route_resolution = 'RESOLVED' AND s.distance_m <= scope.corridor_m
+  JOIN vehicle_latest_states s ON s.route_direction_id = scope.id
+    AND s.route_resolution = 'RESOLVED' ${entitlement ? '' : "AND s.route_compliance = 'ON_ROUTE' AND s.distance_m <= scope.corridor_m"}
   JOIN jeepneys j ON j.id = s.jeepney_id` : `
   JOIN fleet_group_jeepneys member ON member.group_id = scope.id
   JOIN jeepneys j ON j.id = member.jeepney_id AND j.operator_id = scope.operator_id
@@ -67,8 +74,7 @@ candidates AS (
     AND application.jeepney_id = j.id AND application.status = 'APPROVED'
   CROSS JOIN clock
   WHERE j.status = 'ACTIVE' AND j.tracking_context_version = s.context_version
-    AND s.tracker_status = 'ONLINE' AND s.location_status = 'FRESH'
-    AND s.fix_time <= clock.now AND s.fresh_until > clock.now
+    ${entitlement ? '' : "AND s.tracker_status = 'ONLINE' AND s.location_status = 'FRESH' AND s.fix_time <= clock.now AND s.fresh_until > clock.now"}
   ORDER BY j.id LIMIT ${direction ? '$2' : '$5'}
 )
 SELECT clock.now AS snapshot_at, EXISTS(SELECT 1 FROM scope) AS authorized,
@@ -77,17 +83,49 @@ FROM clock LEFT JOIN candidates ON true ORDER BY candidates.jeepney_id`;
 }
 
 export class MobileTrackingReadService {
-  constructor(private readonly pool: Pick<pg.Pool, 'query'>) {}
+  constructor(private readonly pool: Pick<pg.Pool, 'query'>, private readonly readLive?: ReadPrivateLive) {}
 
-  direction(directionId: string) {
+  async direction(directionId: string) {
+    if (this.readLive !== undefined) return projectAdaptiveMobile(await this.directionEntitlements(directionId), this.readLive);
     return this.read('route-direction', directionId, snapshotSql(true), [directionId, maximumVehicles + 1]);
   }
 
-  group(groupId: string, actor: { id: string; roles: readonly string[] }) {
+  async group(groupId: string, actor: { id: string; roles: readonly string[] }) {
+    if (this.readLive !== undefined) return projectAdaptiveMobile(await this.groupEntitlements(groupId, actor), this.readLive);
     // Keep the same OPERATOR-first path as the existing fleet-group membership API.
     const operator = actor.roles.includes('OPERATOR');
     return this.read('fleet-group', groupId, snapshotSql(false), [groupId, actor.id,
       operator, !operator && actor.roles.includes('DRIVER'), maximumVehicles + 1]);
+  }
+
+  /** Private business entitlement lookup, independent of durable fix freshness.
+   * Never expose this result directly to a public mobile client. */
+  directionEntitlements(directionId: string) {
+    return this.readEntitlements('route-direction', directionId, snapshotSql(true, true),
+      [directionId, maximumVehicles + 1]);
+  }
+
+  groupEntitlements(groupId: string, actor: { id: string; roles: readonly string[] }) {
+    const operator = actor.roles.includes('OPERATOR');
+    return this.readEntitlements('fleet-group', groupId, snapshotSql(false, true), [
+      groupId, actor.id, operator, !operator && actor.roles.includes('DRIVER'), maximumVehicles + 1,
+    ]);
+  }
+
+  private async readEntitlements(kind: 'route-direction' | 'fleet-group', id: string, sql: string, values: unknown[]) {
+    const { rows } = await this.pool.query<SnapshotRow>(sql, values);
+    const first = rows[0];
+    if (first === undefined) throw new Error('Missing scoped tracking entitlement metadata');
+    if (!first.authorized) throw new ApiError(404, 'NOT_FOUND', 'Tracking scope not found');
+    if (rows.length > maximumVehicles) throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large');
+    const vehicles = rows.flatMap(row => row.jeepney_id === null || row.writer_fence === null ||
+      row.context_version === null || row.lease_expires_at === null ? [] : [{
+        jeepneyId: row.jeepney_id, directionId: row.direction_id, writerFence: row.writer_fence,
+        contextVersion: row.context_version, leaseExpiresAt: row.lease_expires_at.toISOString(),
+        corridorM: row.corridor_m,
+      }]);
+    return { scope: { kind, id }, snapshotAt: first.snapshot_at.toISOString(),
+      availability: first.available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const, vehicles };
   }
 
   private async read(kind: 'route-direction' | 'fleet-group', id: string, sql: string, values: unknown[]) {

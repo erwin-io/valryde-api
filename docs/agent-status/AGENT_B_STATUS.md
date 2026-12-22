@@ -1,5 +1,21 @@
 # VALRYDE — Agent B Status
 
+## Adaptive tracking cloud evidence (2026-12-22 PH time, latest)
+
+- ID #19 still IN_PROGRESS; do not mark production checkpoint cutover or full system acceptance complete.
+- Actual disposable PostgreSQL 17.12/PostGIS 3.5.2, Redis 8.0.2 and Traccar 6.18.1: API 220/220 and Bridge 143/143 (no skips) at respective tested revisions; local gateway 43/43 including 23 deterministic scenario runs over real WebSockets with fixture upstream, and two-subscriber Redis overlay fan-out.
+- Real all-in-one GPS replay through actual Traccar → Bridge → PostGIS + Redis/H3 index → authenticated Fastify → WSS passed. Hot API reader + indexed gateway + actual Ionic commuter browser passed consent, measured live MapLibre marker, estimated tier, >5 km removal, near re-entry and stop sharing using external simulated navigator watch; physical hardware was not used.
+- Optional injected reduced-checkpoint writer tested on actual PostGIS: routine hot revisions skipped SQL writes; third off-route fix and second re-entry fix persisted durable events; missing live-store acknowledgement and writer restart fail closed pending tail reconciliation. Runtime activation is prohibited except isolated loopback fixture test.
+- Actual driver route-map browser passed; driver live marker is a separate frontend item. Real reduced-checkpoint test observed two accepted hot revisions ahead of SQL durable state. Hot-only Admin and entitled fleet coordinate-free invalidations passed local gateway test; foreign fleet received none. Existing SQL and Vercel path remain defaults. Outstanding: actual routine new-fence restart with authenticated Traccar history passed; audited historical compliance event replay/dedup passed PostGIS tests. Ambiguous/missing history or unverified provider status transitions still fail closed. Outstanding: production-safe comprehensive takeover/recovery parity, deployed multi-instance full adaptive Admin/fleet acceptance, sustained load/cost, hosted Vercel validation, and connected-user gate. No production deployment or credential change.
+
+## Adaptive proximity development slice (2026-12-22 PH time)
+
+- IDs 12–21, particularly #19: IN_PROGRESS; owner-approved v1.1 architecture and physical testing separation (#72).
+- Local main baseline b346595. Opt-in commuter gateway accepts authenticated route center, exact-radius and hysteresis projection, estimated tier, stale removal, and bounded moving-center updates. Legacy fleet/admin subscriptions unchanged.
+- Gateway 11/11 local tests passed; includes actual local socket with injected upstream HTTP response and moving-center test. API lint/typecheck/build passed; local 124 passed/92 DB-dependent skipped.
+- Added deterministic simulator suite covering movement/network/boundary cases; fixture-based gateway proof is not full-stack Traccar/PostGIS/live-store or Ionic UI acceptance.
+- Separate Bridge candidate adds optional private Redis/H3 shadow projection of committed state without altering existing write frequency. Reduced checkpoint durability, shared Redis-driven gateway fan-out, recovery/rebuild, full-stack and browser acceptance remain outstanding; do not mark #19 complete.
+
 ## Standalone Bridge extraction (2026-12-20 PH time)
 
 - IDs 12–21: branch `main` only, separating the worker from the API. Retain the

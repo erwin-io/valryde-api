@@ -1,0 +1,58 @@
+import type { MobileTrackingReadService } from './mobile-tracking-read-service.js';
+
+type Entitlements = Awaited<ReturnType<MobileTrackingReadService['directionEntitlements']>>;
+type Compliance = 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN';
+export interface PrivateLiveRecord {
+  schemaVersion: 1;
+  jeepneyId: string;
+  writerFence: string;
+  contextVersion: string;
+  directionId: string | null;
+  routeCompliance: Compliance;
+  trackerStatus: 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
+  revision?: string;
+  motionStatus?: 'MOVING' | 'STOPPED' | 'UNKNOWN';
+  commuterEligible: boolean;
+  distanceM: number | null;
+  availableUntil: string | null;
+  position: { latitude: number; longitude: number; heading: number; fixTime: string; speedKph?: number } | null;
+}
+export type ReadPrivateLive = (jeepneyIds: readonly string[]) => Promise<ReadonlyMap<string, PrivateLiveRecord>>;
+
+/** Candidate mobile projection for a future checkpoint cutover. The
+ * entitlement query remains authoritative for business visibility. No route,
+ * mapping or lease authority is inferred from Redis alone. */
+export async function projectAdaptiveMobile(entitlements: Entitlements, readLive: ReadPrivateLive) {
+  const base = { schemaVersion: 1 as const, scope: entitlements.scope, snapshotAt: entitlements.snapshotAt };
+  const unavailable = { ...base, availability: 'UNAVAILABLE' as const, vehicles: [] };
+  if (entitlements.availability === 'UNAVAILABLE') return unavailable;
+  let records: ReadonlyMap<string, PrivateLiveRecord>;
+  try { records = await readLive(entitlements.vehicles.map(v => v.jeepneyId)); }
+  catch { return unavailable; }
+  const now = Date.parse(entitlements.snapshotAt);
+  const vehicles = entitlements.vehicles.flatMap(authority => {
+    const record = records.get(authority.jeepneyId);
+    const p = record?.position;
+    if (!record || record.schemaVersion !== 1 || record.jeepneyId !== authority.jeepneyId ||
+      record.directionId !== authority.directionId || record.writerFence !== authority.writerFence ||
+      record.contextVersion !== authority.contextVersion || record.trackerStatus !== 'ONLINE' ||
+      !['ON_ROUTE', 'OFF_ROUTE', 'UNKNOWN'].includes(record.routeCompliance) ||
+      p == null || record.availableUntil === null ||
+      !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 90 ||
+      !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180 ||
+      !Number.isFinite(p.heading) || p.heading < 0 || p.heading >= 360) return [];
+    const fix = Date.parse(p.fixTime);
+    const expiry = Math.min(Date.parse(record.availableUntil), Date.parse(authority.leaseExpiresAt), fix + 30_000);
+    if (!Number.isFinite(now) || !Number.isFinite(fix) || !Number.isFinite(expiry) || fix > now || expiry <= now) return [];
+    if (entitlements.scope.kind === 'route-direction' &&
+      (record.routeCompliance !== 'ON_ROUTE' || !record.commuterEligible ||
+        authority.corridorM === null || record.distanceM === null ||
+        !Number.isFinite(record.distanceM) || record.distanceM > authority.corridorM || record.distanceM < 0)) return [];
+    return [{
+      jeepneyId: authority.jeepneyId, directionId: authority.directionId, routeCompliance: record.routeCompliance,
+      availableUntil: new Date(expiry).toISOString(),
+      position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString() },
+    }];
+  });
+  return { ...base, availability: 'AVAILABLE' as const, vehicles };
+}

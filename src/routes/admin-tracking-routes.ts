@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import type pg from 'pg';
+import type { ReadPrivateLive } from '../tracking/adaptive-mobile-projection.js';
 
 import { OpenApiTags } from '../openapi.js';
 import { ErrorSchema } from '../schemas/common.js';
@@ -53,11 +54,11 @@ const event = Type.Object({
   corridorM: Type.Integer({ minimum: 1, maximum: 5_000 }),
 }, { additionalProperties: false });
 
-export const adminTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'query'> }> = async (
-  instance, { pool },
+export const adminTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'query'>; readLive?: ReadPrivateLive }> = async (
+  instance, { pool, readLive },
 ) => {
   const app = instance.withTypeProvider<TypeBoxTypeProvider>();
-  const read = new AdminTrackingReadService(pool);
+  const read = new AdminTrackingReadService(pool, readLive);
   const preHandler = app.requireRoles('ADMIN');
   const security = [{ bearerAuth: [] }];
   const tags = [OpenApiTags.liveTracking];

@@ -12,6 +12,7 @@ import type { FastifyError } from 'fastify';
 import type pg from 'pg';
 
 import { configureAdminTrackingHistory } from './tracking/tracking-history-service.js';
+import type { ReadPrivateLive } from './tracking/adaptive-mobile-projection.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { createPool } from './db/pool.js';
 import { ApiError } from './lib/api-error.js';
@@ -60,6 +61,8 @@ export interface BuildAppOptions {
   googleIdentityService?: GoogleIdentityService;
   geocoderService?: GeocoderService;
   logger?: boolean;
+  /** Inject only after adaptive reader/writer parity; default SQL remains authoritative. */
+  readLiveTracking?: ReadPrivateLive;
 }
 
 // Location queries are private: these paths are logged without their query string.
@@ -250,8 +253,12 @@ export async function buildApp(options: BuildAppOptions) {
     await app.register(adminComponentHealthRoutes, { prefix: '/api/admin/system', pool });
     await app.register(adminGeofenceRoutes, { prefix: '/api', service: new AdminGeofenceService(pool) });
     await app.register(adminTrackingHistoryRoutes, { prefix: '/api', service: configureAdminTrackingHistory(pool) });
-    await app.register(adminTrackingRoutes, { prefix: '/api/admin/tracking', pool });
-    await app.register(mobileTrackingRoutes, { prefix: '/api/tracking', pool });
+    await app.register(adminTrackingRoutes, { prefix: '/api/admin/tracking', pool,
+      ...(options.readLiveTracking === undefined ? {} : { readLive: options.readLiveTracking }),
+    });
+    await app.register(mobileTrackingRoutes, { prefix: '/api/tracking', pool,
+      ...(options.readLiveTracking === undefined ? {} : { readLive: options.readLiveTracking }),
+    });
     await app.register(fleetRoutes, {
       prefix: '/api',
       fleetService: new FleetService(pool),

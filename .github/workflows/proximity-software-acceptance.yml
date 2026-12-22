@@ -1,0 +1,137 @@
+name: Proximity software acceptance (isolated real stack)
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Real-stack acceptance profile
+        required: true
+        type: choice
+        default: functional
+        options:
+          - functional
+          - representative
+          - extreme
+          - ramp
+          - unknown
+      delivery:
+        description: Negotiated native WebSocket delivery
+        required: true
+        type: choice
+        default: delta
+        options:
+          - delta
+          - snapshot
+permissions:
+  contents: read
+jobs:
+  proximity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
+      TEST_REDIS_URL: redis://127.0.0.1:16388
+      DATABASE_SCHEMA: dbo
+      DATABASE_SSL: 'false'
+      EMAIL_DELIVERY_MODE: disabled
+      CONFIRM_VALRYDE_PAIRED_SMOKE: 'yes'
+      PROXIMITY_PROFILE: ${{ inputs.profile }}
+      PROXIMITY_DELIVERY: ${{ inputs.delivery }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: erwin-io/valryde-tracking-bridge
+          ref: b4987f68a71e7518d0542b00f8137b76caeda352
+          path: acceptance-bridge
+          persist-credentials: false
+      - name: Start disposable fixture services (loopback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p proximity-evidence
+          printf 'API %s\nBridge %s\nprofile %s\ndelivery %s\n' "$(git rev-parse HEAD)" "$(git -C acceptance-bridge rev-parse HEAD)" "$PROXIMITY_PROFILE" "$PROXIMITY_DELIVERY" > proximity-evidence/source-refs.txt
+          case "$PROXIMITY_PROFILE" in
+            unknown) status_timeout=15 ;;
+            *) status_timeout=600 ;;
+          esac
+          docker run --detach --rm --network host --name valryde-proximity-db -e POSTGRES_USER=postgres -e POSTGRES_DB=valryde_test -e POSTGRES_HOST_AUTH_METHOD=trust -e PGPORT=15433 postgis/postgis:16-3.4 -c listen_addresses=127.0.0.1 -c port=15433
+          docker run --detach --rm --name valryde-proximity-redis -p 127.0.0.1:16388:6379 redis:8.0.2-alpine redis-server --save '' --appendonly no
+          cat > "$RUNNER_TEMP/valryde-traccar.xml" <<XML
+          <?xml version='1.0' encoding='UTF-8'?>
+          <!DOCTYPE properties SYSTEM 'http://java.sun.com/dtd/properties.dtd'>
+          <properties>
+          <entry key='database.driver'>org.h2.Driver</entry>
+          <entry key='database.url'>jdbc:h2:./data/proximity</entry>
+          <entry key='database.user'>sa</entry>
+          <entry key='database.password'/>
+          <entry key='web.port'>8082</entry>
+          <entry key='protocols.enable'>osmand</entry>
+          <entry key='osmand.port'>5055</entry>
+          <entry key='status.timeout'>$status_timeout</entry>
+          <entry key='web.enable'>true</entry>
+          </properties>
+          XML
+          docker run --detach --rm --name valryde-proximity-traccar -p 127.0.0.1:18082:8082 -p 127.0.0.1:15055:5055 -v "$RUNNER_TEMP/valryde-traccar.xml:/opt/traccar/conf/traccar.xml:ro" traccar/traccar:6.18.1
+          for i in {1..90}; do
+            if pg_isready -h 127.0.0.1 -p 15433 -U postgres -d valryde_test >/dev/null && curl -fsS http://127.0.0.1:18082/api/server >/dev/null && docker exec valryde-proximity-redis redis-cli ping | grep -qx PONG; then exit 0; fi
+            sleep 1
+          done
+          echo 'Disposable fixture services failed readiness'
+          exit 1
+      - name: Install pinned dependencies and run actual software acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          jwt=$(openssl rand -hex 32)
+          echo "::add-mask::$jwt"
+          export JWT_SECRET="$jwt"
+          export VALRYDE_API_CHECKOUT="$GITHUB_WORKSPACE"
+          export VALRYDE_BRIDGE_CHECKOUT="$GITHUB_WORKSPACE/acceptance-bridge"
+          export PROXIMITY_RESULTS="$GITHUB_WORKSPACE/proximity-evidence/results.json"
+          if [[ "$PROXIMITY_DELIVERY" == delta ]]; then export PROXIMITY_USE_DELTA=yes; fi
+          case "$PROXIMITY_PROFILE" in
+            functional)
+              export PROXIMITY_LOAD_TRACKERS=12 PROXIMITY_LOAD_VIEWERS=4 PROXIMITY_LOAD_WAVES=1
+              export PROXIMITY_CASE_FILTER=01,02,03,04,05,06,07,08,09,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,28
+              ;;
+            representative)
+              export PROXIMITY_LOAD_TRACKERS=1000 PROXIMITY_LOAD_VIEWERS=12 PROXIMITY_LOAD_WAVES=3 PROXIMITY_LOAD_ROUTE_GROUPS=20 PROXIMITY_LOAD_BATCH=10 PROXIMITY_CASE_FILTER=23
+              ;;
+            extreme)
+              export PROXIMITY_LOAD_TRACKERS=1000 PROXIMITY_LOAD_VIEWERS=12 PROXIMITY_LOAD_WAVES=3 PROXIMITY_LOAD_ROUTE_GROUPS=1 PROXIMITY_LOAD_BATCH=100 PROXIMITY_CASE_FILTER=23
+              ;;
+            ramp)
+              export PROXIMITY_LOAD_TRACKERS=1000 PROXIMITY_LOAD_VIEWERS=12 PROXIMITY_LOAD_ROUTE_GROUPS=20 PROXIMITY_LOAD_BATCH=10 PROXIMITY_CASE_FILTER=27
+              ;;
+            unknown)
+              export PROXIMITY_LOAD_TRACKERS=12 PROXIMITY_LOAD_VIEWERS=4 PROXIMITY_TRACCAR_STATUS_TIMEOUT=15 PROXIMITY_CASE_FILTER=26
+              ;;
+            *) exit 2 ;;
+          esac
+          npm ci
+          npm --prefix realtime ci
+          npm --prefix acceptance-bridge ci
+          npm run db:migrate
+          node --import tsx realtime/proximity-acceptance/real-stack-suite.mjs | tee proximity-evidence/acceptance.log
+      - name: Preserve bounded synthetic acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proximity-${{ inputs.profile }}-${{ inputs.delivery }}
+          path: |
+            proximity-evidence/source-refs.txt
+            proximity-evidence/results.json
+            proximity-evidence/acceptance.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Clean up disposable services
+        if: always()
+        run: docker rm -f valryde-proximity-traccar valryde-proximity-redis valryde-proximity-db || true

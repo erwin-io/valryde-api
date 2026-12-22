@@ -21,7 +21,7 @@ export default tseslint.config(
   },
   {
     ...tseslint.configs.disableTypeChecked,
-    files: ['scripts/admin-browser-smoke.mjs'],
+    files: ['scripts/admin-browser-smoke.mjs', 'scripts/proximity-real-stack-smoke.mjs'],
     languageOptions: {
       ...tseslint.configs.disableTypeChecked.languageOptions,
       globals: {

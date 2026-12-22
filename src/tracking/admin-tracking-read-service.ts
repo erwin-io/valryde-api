@@ -1,5 +1,6 @@
 import type pg from 'pg';
 
+import type { PrivateLiveRecord, ReadPrivateLive } from './adaptive-mobile-projection.js';
 import { ApiError } from '../lib/api-error.js';
 
 const maxVehicles = 1_000;
@@ -28,6 +29,9 @@ interface SnapshotRow {
   revision: string | null;
   context_current: boolean;
   lease_current: boolean;
+  writer_fence: string | null;
+  context_version: string | null;
+  lease_expires_at: Date | null;
   fresh: boolean;
   fix_not_future: boolean;
   db_now: Date;
@@ -64,7 +68,7 @@ candidate AS (
   SELECT j.id AS jeepney_id, j.plate_no, j.color_hex, j.operator_id, j.status, s.route_direction_id,
     s.revision::text AS revision, s.location_status, s.fix_time, s.fresh_until, s.latitude,
     s.longitude, s.speed_kph, s.heading, s.tracker_status, s.motion_status, s.route_compliance,
-    s.distance_m, s.writer_fence,
+    s.distance_m, s.writer_fence::text AS writer_fence, s.context_version::text AS context_version,
     COALESCE(j.status = 'ACTIVE' AND j.tracking_context_version = s.context_version
       AND m.id IS NOT NULL AND device.status = 'ACTIVE' AND request.status = 'INSTALLED'
       AND request.verification_status = 'VERIFIED' AND application.status = 'APPROVED', false) AS context_current
@@ -80,7 +84,8 @@ candidate AS (
   ORDER BY j.id
 )
 SELECT c.*, clock.now AS db_now,
-  COALESCE(c.writer_fence = lease.fence AND lease.expires_at > clock.now, false) AS lease_current,
+  lease.expires_at AS lease_expires_at,
+  COALESCE(c.writer_fence = lease.fence::text AND lease.expires_at > clock.now, false) AS lease_current,
   COALESCE(c.location_status = 'FRESH' AND c.fix_time <= clock.now AND c.fresh_until >= clock.now, false) AS fresh,
   COALESCE(c.fix_time <= clock.now, false) AS fix_not_future,
   CASE WHEN lease.expires_at IS NOT NULL THEN LEAST(lease.expires_at, c.fresh_until) END AS available_until
@@ -89,7 +94,8 @@ WHERE ($3::uuid IS NULL OR (c.context_current AND c.route_direction_id = $3))
 ORDER BY c.jeepney_id LIMIT $4`;
 
 export class AdminTrackingReadService {
-  constructor(private readonly pool: Pick<pg.Pool, 'query'>) {}
+  constructor(private readonly pool: Pick<pg.Pool, 'query'>,
+    private readonly readLive?: ReadPrivateLive) {}
 
   async vehicles(filters: VehicleFilters) {
     const result = await this.pool.query<SnapshotRow>(snapshotSql, [
@@ -98,7 +104,14 @@ export class AdminTrackingReadService {
     if (result.rows.length > maxVehicles) {
       throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large; filter by operator or direction');
     }
-    const vehicles = result.rows.map(projectVehicle);
+    let live: ReadonlyMap<string, PrivateLiveRecord> | undefined;
+    if (this.readLive !== undefined) {
+      try { live = await this.readLive(result.rows.filter(row => row.context_current && row.lease_current)
+        .map(row => row.jeepney_id)); }
+      catch { live = new Map(); }
+    }
+    const vehicles = result.rows.map(row => this.readLive === undefined ? projectVehicle(row) :
+      projectAdaptiveAdmin(row, live?.get(row.jeepney_id)));
     const snapshotAt = result.rows[0]?.db_now ?? (await this.pool.query<{ now: Date }>(
       'SELECT statement_timestamp() AS now',
     )).rows[0]?.now;
@@ -175,5 +188,38 @@ function projectVehicle(row: SnapshotRow) {
     deviationDistanceM: current && row.route_compliance === 'OFF_ROUTE' ? row.distance_m : null,
     availableUntil: current ? row.available_until?.toISOString() ?? null : null,
     position,
+  };
+}
+
+/** Candidate Admin hot overlay. On live-store outage or generation mismatch,
+ * retain a checkpoint only as explicitly last-known, never current. */
+function projectAdaptiveAdmin(row: SnapshotRow, live: PrivateLiveRecord | undefined) {
+  const fallback = projectVehicle({ ...row, fresh: false, tracker_status: 'UNKNOWN' });
+  if (!row.context_current || !row.lease_current || live === undefined || live.schemaVersion !== 1 ||
+    live.jeepneyId !== row.jeepney_id || live.writerFence !== row.writer_fence ||
+    live.contextVersion !== row.context_version || live.directionId !== row.route_direction_id) return fallback;
+  if (!['ONLINE', 'OFFLINE', 'UNKNOWN'].includes(live.trackerStatus)) return fallback;
+  const position = live.position;
+  if (position === null || live.availableUntil === null || row.lease_expires_at === null) {
+    return { ...fallback, trackerStatus: live.trackerStatus };
+  }
+  const now = row.db_now.getTime(), fix = Date.parse(position.fixTime);
+  const expiry = Math.min(Date.parse(live.availableUntil), row.lease_expires_at.getTime(), fix + 30_000);
+  const speed = position.speedKph;
+  if (!Number.isFinite(fix) || !Number.isFinite(expiry) || fix > now || expiry <= now ||
+    !Number.isFinite(position.latitude) || Math.abs(position.latitude) > 90 ||
+    !Number.isFinite(position.longitude) || Math.abs(position.longitude) > 180 ||
+    !Number.isFinite(position.heading) || position.heading < 0 || position.heading >= 360 ||
+    speed === undefined || !Number.isFinite(speed) || speed < 0 || speed > 300 ||
+    !['ON_ROUTE', 'OFF_ROUTE', 'UNKNOWN'].includes(live.routeCompliance) ||
+    live.revision === undefined || !/^[1-9][0-9]*$/.test(live.revision)) return fallback;
+  return { ...fallback, stateRevision: live.revision, trackerStatus: live.trackerStatus,
+    motionStatus: live.motionStatus && ['MOVING', 'STOPPED', 'UNKNOWN'].includes(live.motionStatus) ? live.motionStatus : unknown, locationStatus: 'CURRENT' as const,
+    routeCompliance: live.routeCompliance,
+    deviationDistanceM: live.routeCompliance === 'OFF_ROUTE' && live.distanceM !== null &&
+      Number.isFinite(live.distanceM) && live.distanceM >= 0 ? live.distanceM : null,
+    availableUntil: new Date(expiry).toISOString(),
+    position: { latitude: position.latitude, longitude: position.longitude,
+      fixTime: new Date(fix).toISOString(), speedKph: speed, heading: position.heading },
   };
 }

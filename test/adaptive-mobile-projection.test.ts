@@ -1,0 +1,26 @@
+import { expect, it } from 'vitest';
+import { projectAdaptiveMobile, type PrivateLiveRecord } from '../src/tracking/adaptive-mobile-projection.js';
+const clock=Date.parse('2026-12-22T00:00:00Z'), iso=(ms:number)=>new Date(clock+ms).toISOString();
+const live:PrivateLiveRecord={schemaVersion:1,jeepneyId:'vehicle',writerFence:'1',contextVersion:'1',directionId:'route',
+  trackerStatus:'ONLINE',routeCompliance:'ON_ROUTE',commuterEligible:true,distanceM:10,availableUntil:iso(30_000),
+  position:{latitude:10.32,longitude:123.9,heading:90,fixTime:iso(0)}};
+const authority={scope:{kind:'route-direction' as const,id:'route'},snapshotAt:iso(1000),
+  availability:'AVAILABLE' as const,vehicles:[{jeepneyId:'vehicle',directionId:'route',writerFence:'1',
+    contextVersion:'1',corridorM:100,leaseExpiresAt:iso(10_000)}]};
+it('independent entitlement allows current measured Redis fix without extending lease or exposing private metadata',async()=>{
+  const result=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',live]]));
+  expect(result.vehicles).toHaveLength(1);
+  expect(result.vehicles[0]).toMatchObject({availableUntil:iso(10_000),position:{fixTime:iso(0)}});
+  expect(result.vehicles[0]).not.toHaveProperty('writerFence');
+  expect(result.vehicles[0]).not.toHaveProperty('contextVersion');
+});
+it('rejects wrong generation, wrong route, scope-ineligible and expired Redis positions; outage fails closed',async()=>{
+  for(const change of [{writerFence:'2'},{contextVersion:'2'},{directionId:'other'},
+    {distanceM:101},{commuterEligible:false},{availableUntil:iso(0)}]){
+    const result=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',{...live,...change}]]));
+    expect(result.vehicles).toHaveLength(0);
+  }
+  expect(await projectAdaptiveMobile(authority,async()=>{throw new Error('outage');})).toMatchObject({
+    availability:'UNAVAILABLE',vehicles:[],
+  });
+});

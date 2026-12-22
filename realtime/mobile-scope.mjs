@@ -7,9 +7,16 @@ const limit = 512 * 1024;
 
 export function validateScope(scope) {
   if (scope === null || typeof scope !== 'object' || Array.isArray(scope) ||
-    Object.keys(scope).length !== 2 || !kinds.has(scope.kind) ||
+    ![2, 3].includes(Object.keys(scope).length) || !kinds.has(scope.kind) ||
     typeof scope.id !== 'string' || !uuid.test(scope.id)) return null;
-  return { kind: scope.kind, id: scope.id.toLowerCase() };
+  const hasCenter = Object.hasOwn(scope, 'center');
+  if (Object.keys(scope).length !== (hasCenter ? 3 : 2)) return null;
+  if (hasCenter && (scope.kind !== 'route-direction' || !scope.center ||
+    Object.keys(scope.center).length !== 2 || !numeric(scope.center.latitude, -90, 90) ||
+    !numeric(scope.center.longitude, -180, 180))) return null;
+  return { kind: scope.kind, id: scope.id.toLowerCase(), ...(hasCenter ? {
+    center: { latitude: scope.center.latitude, longitude: scope.center.longitude }
+  } : {}) };
 }
 
 function numeric(value, low, high) { return Number.isFinite(value) && value >= low && value <= high; }
@@ -67,7 +74,7 @@ async function boundedJson(response) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
-export function createScopeReader(authOrigin, request = fetch) {
+export function createScopeReader(authOrigin, request = fetch, {includeSnapshot=false}={}) {
   return async (scope, token, cancel) => {
     const collection = scope.kind === 'route-direction' ? 'route-directions' : 'groups';
     const url = new URL('/api/tracking/' + collection + '/' + scope.id + '/vehicles', authOrigin);
@@ -78,6 +85,8 @@ export function createScopeReader(authOrigin, request = fetch) {
       if ([401, 403, 404].includes(response.status)) return null;
       throw new Error('Tracking temporarily unavailable');
     }
-    return canonicalDigest(scope, await boundedJson(response));
+    const snapshot = await boundedJson(response);
+    const digest = canonicalDigest(scope, snapshot);
+    return scope.center || includeSnapshot ? { digest, snapshot } : digest;
   };
 }
