@@ -126,7 +126,10 @@ function validateInput(
   if (displayName.length < 1 || displayName.length > 120) {
     throw new Error('ADMIN_BOOTSTRAP_DISPLAY_NAME must contain 1 to 120 characters');
   }
-  if (password.length < 12 || password.length > 128) {
-    throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain 12 to 128 characters');
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain 8 to 128 characters');
+  }
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) {
+    throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain at least one non-alphanumeric character');
   }
 }

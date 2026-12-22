@@ -162,8 +162,11 @@ function Invoke-BootstrapAdmin {
     Write-Host ('Admin email: {0}' -f $AdminEmail)
     Write-Host ('Editable local Admin settings: {0}' -f $settings.FilePath)
     $settings.Data.AdminPassword = $null
-    if ($AdminPassword.Length -lt 12 -or $AdminPassword.Length -gt 128) {
-        throw 'Admin password must contain 12 to 128 characters.'
+    if ($AdminPassword.Length -lt 8 -or $AdminPassword.Length -gt 128) {
+        throw 'Admin password must contain 8 to 128 characters.'
+    }
+    if ((ConvertFrom-ProtectedValue $AdminPassword) -notmatch '[^\p{L}\p{N}\s]') {
+        throw 'Admin password must contain at least one non-alphanumeric character (not whitespace).'
     }
     if ($Confirmation -cne 'CREATE_FIRST_ADMIN') { throw 'Admin bootstrap cancelled.' }
 

@@ -96,8 +96,21 @@ describe('bootstrapFirstAdmin', () => {
     const database = new FakeDatabase();
 
     await expect(
-      bootstrapFirstAdmin(database.asPool(), { ...validInput, password: 'too-short' }),
-    ).rejects.toThrow('12 to 128 characters');
+      bootstrapFirstAdmin(database.asPool(), { ...validInput, password: 'short!' }),
+    ).rejects.toThrow('8 to 128 characters');
+    expect(database.connectCount).toBe(0);
+  });
+
+  it('accepts an eight-character Admin password with a special character', async () => {
+    const database = new FakeDatabase();
+    await expect(bootstrapFirstAdmin(database.asPool(), { ...validInput, password: 'Demo!123' }))
+      .resolves.toEqual({ status: 'created', userId: database.insertedUserId });
+  });
+
+  it('rejects an alphanumeric-only Admin password before touching the database', async () => {
+    const database = new FakeDatabase();
+    await expect(bootstrapFirstAdmin(database.asPool(), { ...validInput, password: 'Abcd1234' }))
+      .rejects.toThrow('non-alphanumeric');
     expect(database.connectCount).toBe(0);
   });
 

@@ -22,6 +22,9 @@ export interface AuthRoutesOptions {
   repository: IdentityRepository;
 }
 
+// Login must accept existing verified Admin demo credentials; creation/reset policy stays unchanged.
+const LoginPasswordSchema = Type.String({ minLength: 8, maxLength: 128 });
+
 const AuthTokensSchema = Type.Object({
   accessToken: Type.String(),
   refreshToken: Type.String(),
@@ -122,7 +125,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         summary: 'Sign in with email and password',
         description: 'Public login for a verified, active account. Returns JWT access and rotating refresh tokens.',
         body: Type.Object(
-          { email: EmailSchema, password: PasswordSchema },
+          { email: EmailSchema, password: LoginPasswordSchema },
           { additionalProperties: false },
         ),
         response: { 200: AuthTokensSchema, ...errorResponses },
@@ -291,7 +294,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         description: 'Authenticated endpoint requiring the current password; prior sessions are invalidated.',
         security: [{ bearerAuth: [] }],
         body: Type.Object(
-          { currentPassword: PasswordSchema, newPassword: PasswordSchema },
+          { currentPassword: LoginPasswordSchema, newPassword: PasswordSchema },
           { additionalProperties: false },
         ),
         response: { 204: Type.Null(), ...errorResponses },

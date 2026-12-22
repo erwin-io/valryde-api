@@ -68,6 +68,24 @@ describe('authentication and RBAC', () => {
     await app.close();
   });
 
+  it('allows an existing verified Admin to log in with an eight-character password', async () => {
+    const admin = await repository.createUser({
+      email: 'bootstrap-admin@example.test',
+      passwordHash: await argon2.hash('Demo!123'),
+      displayName: 'Admin',
+      role: 'COMMUTER',
+      emailVerifiedAt: new Date(),
+    });
+    await repository.addRole(admin.id, 'ADMIN');
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: 'bootstrap-admin@example.test', password: 'Demo!123' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<{ user: { roles: string[] } }>().user.roles).toContain('ADMIN');
+  });
+
   it('registers, verifies, logs in, and returns the own profile', async () => {
     const registration = await app.inject({
       method: 'POST',
