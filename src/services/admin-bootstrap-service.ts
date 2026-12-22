@@ -129,7 +129,4 @@ function validateInput(
   if (password.length < 8 || password.length > 128) {
     throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain 8 to 128 characters');
   }
-  if (!/[^\p{L}\p{N}\s]/u.test(password)) {
-    throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain at least one non-alphanumeric character');
-  }
 }

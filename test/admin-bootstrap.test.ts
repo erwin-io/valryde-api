@@ -107,11 +107,10 @@ describe('bootstrapFirstAdmin', () => {
       .resolves.toEqual({ status: 'created', userId: database.insertedUserId });
   });
 
-  it('rejects an alphanumeric-only Admin password before touching the database', async () => {
+  it('accepts an eight-character numeric-only Admin password', async () => {
     const database = new FakeDatabase();
-    await expect(bootstrapFirstAdmin(database.asPool(), { ...validInput, password: 'Abcd1234' }))
-      .rejects.toThrow('non-alphanumeric');
-    expect(database.connectCount).toBe(0);
+    await expect(bootstrapFirstAdmin(database.asPool(), { ...validInput, password: '82763419' }))
+      .resolves.toEqual({ status: 'created', userId: database.insertedUserId });
   });
 
   it('requires an explicit first-Admin creation confirmation before connecting', async () => {
