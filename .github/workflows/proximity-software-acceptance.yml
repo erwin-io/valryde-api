@@ -17,6 +17,7 @@ on:
           - extreme
           - ramp
           - unknown
+          - browser
       delivery:
         description: Negotiated native WebSocket delivery
         required: true
@@ -35,7 +36,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        profile: ${{ fromJSON(github.event_name == 'push' && '["functional","representative","extreme","ramp","unknown"]' || format('["{0}"]', inputs.profile)) }}
+        profile: ${{ fromJSON(github.event_name == 'push' && '["browser","functional","representative","extreme","ramp","unknown"]' || format('["{0}"]', inputs.profile)) }}
     timeout-minutes: 25
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
@@ -46,7 +47,7 @@ jobs:
       EMAIL_DELIVERY_MODE: disabled
       CONFIRM_VALRYDE_PAIRED_SMOKE: 'yes'
       PROXIMITY_PROFILE: ${{ matrix.profile }}
-      PROXIMITY_DELIVERY: ${{ inputs.delivery || 'delta' }}
+      PROXIMITY_DELIVERY: ${{ matrix.profile == 'browser' && 'delta' || inputs.delivery || 'delta' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -62,12 +63,31 @@ jobs:
           ref: b4987f68a71e7518d0542b00f8137b76caeda352
           path: acceptance-bridge
           persist-credentials: false
+      - name: Checkout actual commuter app (browser profile only)
+        if: matrix.profile == 'browser'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: erwin-io/valryde-mobile-commuter
+          ref: 8fc2edb13f8418499114b9e8db07097f8d4ee5a1
+          path: simulator-commuter
+          persist-credentials: false
+      - name: Checkout actual driver/operator app (browser profile only)
+        if: matrix.profile == 'browser'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: erwin-io/valryde-mobile-driver-operator
+          ref: da79de7e8d55e2210d9e2120f9b17b9491b9f472
+          path: simulator-driver
+          persist-credentials: false
       - name: Start disposable fixture services (loopback only)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p proximity-evidence
           printf 'API %s\nBridge %s\nprofile %s\ndelivery %s\n' "$(git rev-parse HEAD)" "$(git -C acceptance-bridge rev-parse HEAD)" "$PROXIMITY_PROFILE" "$PROXIMITY_DELIVERY" > proximity-evidence/source-refs.txt
+          if [[ "$PROXIMITY_PROFILE" == browser ]]; then
+            printf 'Commuter %s\nDriver/operator %s\n' "$(git -C simulator-commuter rev-parse HEAD)" "$(git -C simulator-driver rev-parse HEAD)" >> proximity-evidence/source-refs.txt
+          fi
           case "$PROXIMITY_PROFILE" in
             unknown) status_timeout=15 ;;
             *) status_timeout=600 ;;
@@ -124,18 +144,38 @@ jobs:
             unknown)
               export PROXIMITY_LOAD_TRACKERS=12 PROXIMITY_LOAD_VIEWERS=4 PROXIMITY_TRACCAR_STATUS_TIMEOUT=15 PROXIMITY_CASE_FILTER=26
               ;;
+            browser) ;;
             *) exit 2 ;;
           esac
           npm ci
           npm --prefix realtime ci
           npm --prefix acceptance-bridge ci
           npm run db:migrate
-          node --import tsx realtime/proximity-acceptance/real-stack-suite.mjs | tee proximity-evidence/acceptance.log
+          if [[ "$PROXIMITY_PROFILE" == browser ]]; then
+            # The browser case requires actual negotiated delta; no app test flags.
+            export PROXIMITY_USE_HOT_READER=yes PROXIMITY_USE_REDIS_INDEX=yes PROXIMITY_USE_CHECKPOINT_CANDIDATE=yes
+            npm --prefix simulator-commuter ci
+            npm --prefix simulator-driver ci
+            npm --prefix simulator-commuter run build -- --configuration development
+            npm --prefix simulator-driver run build -- --configuration development
+            npm install --prefix "$RUNNER_TEMP/valryde-browser-harness" --no-save --package-lock=false playwright@1.58.2
+            "$RUNNER_TEMP/valryde-browser-harness/node_modules/.bin/playwright" install --with-deps chromium
+            export NODE_PATH="$RUNNER_TEMP/valryde-browser-harness/node_modules"
+            export PROXIMITY_COMMUTER_DEV_BUILD="$GITHUB_WORKSPACE/simulator-commuter/dist/valryde-mobile-commuter/browser"
+            export PROXIMITY_DRIVER_BUILD="$GITHUB_WORKSPACE/simulator-driver/dist/valryde-operator/browser"
+            export PROXIMITY_BROWSER_SCRIPT="$GITHUB_WORKSPACE/realtime/proximity-acceptance/browser-adaptive-real.cjs"
+            export PROXIMITY_DRIVER_BROWSER_SCRIPT="$GITHUB_WORKSPACE/realtime/proximity-acceptance/browser-driver-real.cjs"
+            test -f "$PROXIMITY_COMMUTER_DEV_BUILD/index.html"
+            test -f "$PROXIMITY_DRIVER_BUILD/index.html"
+            node --import tsx scripts/proximity-real-stack-smoke.mjs | tee proximity-evidence/acceptance.log
+          else
+            node --import tsx realtime/proximity-acceptance/real-stack-suite.mjs | tee proximity-evidence/acceptance.log
+          fi
       - name: Preserve bounded synthetic acceptance evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: proximity-${{ matrix.profile }}-${{ inputs.delivery || 'delta' }}
+          name: proximity-${{ matrix.profile }}-${{ env.PROXIMITY_DELIVERY }}
           path: |
             proximity-evidence/source-refs.txt
             proximity-evidence/results.json
