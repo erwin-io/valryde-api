@@ -31,7 +31,7 @@ permissions:
 jobs:
   proximity:
     name: Proximity (${{ matrix.profile }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.profile == 'browser' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       max-parallel: 2
