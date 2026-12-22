@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import argon2 from 'argon2';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -11,7 +12,7 @@ import type { FastifyError } from 'fastify';
 import type pg from 'pg';
 
 import { configureAdminTrackingHistory } from './tracking/tracking-history-service.js';
-import type { AppConfig } from './config.js';
+import { loadConfig, type AppConfig } from './config.js';
 import { createPool } from './db/pool.js';
 import { ApiError } from './lib/api-error.js';
 import { randomToken } from './lib/crypto.js';
@@ -286,4 +287,21 @@ function notificationService(config: AppConfig): NotificationService {
   }
   const email = new SmtpEmailService(config.email);
   return new EmailNotificationService(email, config.email);
+}
+
+// Vercel selects src/app.ts as its Fastify entry point. Keep the app factory
+// available to the local server and tests, and initialize once per warm instance.
+let appPromise: ReturnType<typeof buildApp> | undefined;
+
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  appPromise ??= (async () => {
+    const app = await buildApp({ config: loadConfig() });
+    await app.ready();
+    return app;
+  })().catch((error: unknown) => {
+    appPromise = undefined;
+    throw error;
+  });
+  const app = await appPromise;
+  app.server.emit('request', req, res);
 }
