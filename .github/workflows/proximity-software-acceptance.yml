@@ -1,5 +1,9 @@
 name: Proximity software acceptance (isolated real stack)
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/proximity-software-acceptance.yml'
   workflow_dispatch:
     inputs:
       profile:
@@ -25,7 +29,13 @@ permissions:
   contents: read
 jobs:
   proximity:
+    name: Proximity (${{ matrix.profile }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        profile: ${{ fromJSON(github.event_name == 'push' && '["functional","representative","extreme","ramp","unknown"]' || format('["{0}"]', inputs.profile)) }}
     timeout-minutes: 25
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:15433/valryde_test
@@ -35,12 +45,12 @@ jobs:
       DATABASE_SSL: 'false'
       EMAIL_DELIVERY_MODE: disabled
       CONFIRM_VALRYDE_PAIRED_SMOKE: 'yes'
-      PROXIMITY_PROFILE: ${{ inputs.profile }}
-      PROXIMITY_DELIVERY: ${{ inputs.delivery }}
+      PROXIMITY_PROFILE: ${{ matrix.profile }}
+      PROXIMITY_DELIVERY: ${{ inputs.delivery || 'delta' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -125,7 +135,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: proximity-${{ inputs.profile }}-${{ inputs.delivery }}
+          name: proximity-${{ matrix.profile }}-${{ inputs.delivery || 'delta' }}
           path: |
             proximity-evidence/source-refs.txt
             proximity-evidence/results.json
