@@ -5,8 +5,9 @@ Initializes explicitly selected VALRYDE database tasks.
 BootstrapAdmin invokes the existing audited, transactional first-admin CLI.
 An existing active verified Admin with the same email is left unchanged.
 It never resets that account's password or upgrades a different account.
-No .env file is created or modified. Connection and password values are
-prompted securely and passed only through temporary process environment.
+The database connection is prompted securely. Editable Admin defaults are
+created once in a gitignored per-target local JSON file; they are never
+committed or echoed. Other .env files remain unchanged.
 Run npm ci and database migrations against the intended database beforehand.
 .EXAMPLE
 .\scripts\Initialize-Valryde.ps1 -Target Local -Step BootstrapAdmin
@@ -32,7 +33,7 @@ param(
     [Security.SecureString] $AdminPassword,
 
     [ValidateSet('CREATE_FIRST_ADMIN')]
-    [string] $Confirmation
+    [string] $Confirmation = 'CREATE_FIRST_ADMIN'
 )
 
 Set-StrictMode -Version Latest
@@ -100,17 +101,69 @@ function Assert-DatabaseTarget {
     return @{ Connection = $safeConnection; Ssl = $ssl }
 }
 
+function Get-AdminSeedSettings {
+    param([Parameter(Mandatory)][string] $Kind)
+    $fileName = '.env.admin-seed.' + $Kind.ToLowerInvariant() + '.local.json'
+    $filePath = Join-Path (Get-Location).Path $fileName
+    & git check-ignore --quiet -- $fileName
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Admin seed settings must be gitignored and untracked.'
+    }
+    if (-not (Test-Path -LiteralPath $filePath)) {
+        $bytes = New-Object byte[] 32
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $initial = [ordered]@{
+            AdminEmail = 'admin@valryde.test'
+            AdminDisplayName = 'Admin'
+            AdminPassword = ([Convert]::ToBase64String($bytes) + 'Aa1!')
+        }
+        [Array]::Clear($bytes, 0, $bytes.Length)
+        $stream = $null
+        try {
+            $stream = [IO.File]::Open($filePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            if ($env:OS -ne 'Windows_NT') {
+                & chmod 600 $filePath
+                if ($LASTEXITCODE -ne 0) { throw 'Could not restrict permissions on local seed settings.' }
+            }
+            $json = $initial | ConvertTo-Json
+            $data = [Text.UTF8Encoding]::new($false).GetBytes($json)
+            try { $stream.Write($data, 0, $data.Length) }
+            finally { [Array]::Clear($data, 0, $data.Length) }
+        }
+        finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+            $initial.Clear()
+            $json = $null
+        }
+    }
+    $item = Get-Item -LiteralPath $filePath -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Admin seed settings must be an ordinary local file.'
+    }
+    try { $settings = Get-Content -LiteralPath $filePath -Raw | ConvertFrom-Json }
+    catch { throw 'Admin seed settings contain invalid JSON.' }
+    foreach ($field in @('AdminEmail', 'AdminDisplayName', 'AdminPassword')) {
+        if ($null -eq $settings -or
+            $null -eq $settings.PSObject.Properties[$field] -or
+            $settings.PSObject.Properties[$field].Value -isnot [string]) {
+            throw "Admin seed settings require a text value for $field."
+        }
+    }
+    return @{ FilePath = $filePath; Data = $settings }
+}
+
 function Invoke-BootstrapAdmin {
     param([Parameter(Mandatory)][hashtable] $Database)
-    if ([string]::IsNullOrWhiteSpace($AdminEmail)) { $AdminEmail = Read-Host 'First Admin email' }
-    if ([string]::IsNullOrWhiteSpace($AdminDisplayName)) { $AdminDisplayName = Read-Host 'First Admin display name' }
-    if ($null -eq $AdminPassword) { $AdminPassword = Read-Host 'First Admin password (12-128 characters)' -AsSecureString }
+    $settings = Get-AdminSeedSettings -Kind $Target
+    if ([string]::IsNullOrWhiteSpace($AdminEmail)) { $AdminEmail = $settings.Data.AdminEmail }
+    if ([string]::IsNullOrWhiteSpace($AdminDisplayName)) { $AdminDisplayName = $settings.Data.AdminDisplayName }
+    if ($null -eq $AdminPassword) { $AdminPassword = ConvertTo-SecureString $settings.Data.AdminPassword -AsPlainText -Force }
+    Write-Host ('Admin email: {0}' -f $AdminEmail)
+    Write-Host ('Editable local Admin settings: {0}' -f $settings.FilePath)
+    $settings.Data.AdminPassword = $null
     if ($AdminPassword.Length -lt 12 -or $AdminPassword.Length -gt 128) {
         throw 'Admin password must contain 12 to 128 characters.'
-    }
-    if ([string]::IsNullOrWhiteSpace($Confirmation)) {
-        Write-Host 'This creates the first verified Admin only. It does not reset an existing password.'
-        $Confirmation = Read-Host 'Type CREATE_FIRST_ADMIN to continue'
     }
     if ($Confirmation -cne 'CREATE_FIRST_ADMIN') { throw 'Admin bootstrap cancelled.' }
 
