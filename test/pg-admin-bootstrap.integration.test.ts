@@ -4,6 +4,8 @@ import argon2 from 'argon2';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
 import { bootstrapFirstAdmin } from '../src/services/admin-bootstrap-service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -99,5 +101,57 @@ describeDatabase('first Admin bootstrap with PostgreSQL', () => {
       [created.userId],
     );
     expect(auditCount.rows[0]?.count).toBe(1);
+
+    const app = await buildApp({
+      config: loadConfig({
+        NODE_ENV: 'test', DATABASE_URL: databaseUrl, DATABASE_SCHEMA: testSchema,
+        DATABASE_SSL: 'false', JWT_SECRET: randomUUID() + randomUUID(),
+        EMAIL_DELIVERY_MODE: 'disabled',
+      }), logger: false,
+    });
+    try {
+      const login = (candidate: string) => app.inject({
+        method: 'POST', url: '/api/auth/login', payload: { email, password: candidate },
+      });
+      const session = await login(password);
+      expect(session.statusCode).toBe(200);
+      const { accessToken, refreshToken } = session.json<{ accessToken: string; refreshToken: string }>();
+      const replacement = '81726354';
+      await expect(bootstrapFirstAdmin(pool, { ...input, password: replacement })).resolves.toEqual({
+        status: 'updated', userId: created.userId,
+      });
+      const updated = await pool.query<{ password_hash: string; credentials_version: number; active_sessions: number; updates: number }>(
+        `SELECT password_hash, credentials_version,
+          (SELECT count(*)::int FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL) AS active_sessions,
+          (SELECT count(*)::int FROM audit_logs WHERE action = 'ADMIN_BOOTSTRAP_PASSWORD_UPDATED' AND entity_id = $1::text) AS updates
+         FROM users WHERE id = $1`, [created.userId],
+      );
+      expect(updated.rows[0]?.credentials_version).toBe(2);
+      expect(updated.rows[0]?.active_sessions).toBe(0);
+      expect(updated.rows[0]?.updates).toBe(1);
+      expect(await argon2.verify(updated.rows[0]?.password_hash ?? '', replacement)).toBe(true);
+      expect((await login(password)).statusCode).toBe(401);
+      expect((await app.inject({
+        method: 'GET', url: '/api/auth/me', headers: { authorization: `Bearer ${accessToken}` },
+      })).statusCode).toBe(401);
+      expect((await app.inject({
+        method: 'POST', url: '/api/auth/refresh', payload: { refreshToken },
+      })).statusCode).toBe(401);
+      expect((await login(replacement)).statusCode).toBe(200);
+      await expect(bootstrapFirstAdmin(pool, { ...input, password: replacement })).resolves.toEqual({
+        status: 'already_exists', userId: created.userId,
+      });
+      const final = await pool.query<{ credentials_version: number; active_sessions: number; updates: number }>(
+        `SELECT credentials_version,
+          (SELECT count(*)::int FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL) AS active_sessions,
+          (SELECT count(*)::int FROM audit_logs WHERE action = 'ADMIN_BOOTSTRAP_PASSWORD_UPDATED' AND entity_id = $1::text) AS updates
+         FROM users WHERE id=$1`, [created.userId],
+      );
+      expect(final.rows[0]?.credentials_version).toBe(2);
+      expect(final.rows[0]?.active_sessions).toBe(1);
+      expect(final.rows[0]?.updates).toBe(1);
+    } finally {
+      await app.close();
+    }
   });
 });

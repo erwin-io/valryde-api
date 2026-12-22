@@ -23,7 +23,9 @@ export async function runAdminBootstrap(): Promise<void> {
     process.stdout.write(
       result.status === 'created'
         ? 'Initial Admin account created.\n'
-        : 'Initial Admin account already exists; no changes made.\n',
+        : result.status === 'updated'
+          ? 'Initial Admin password updated; existing sessions revoked.\n'
+          : 'Initial Admin already uses this password; no changes made.\n',
     );
   } finally {
     await pool.end();

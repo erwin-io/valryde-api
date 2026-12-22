@@ -116,7 +116,7 @@ Real SMTP credentials must be supplied only through the local ignored environmen
 
 ## Create the first Admin
 
-After migrations have been applied, create the first internal Admin with temporary environment variables. Do not put the password in a command argument or save it in `.env`:
+After migrations have been applied, use `scripts/Initialize-Valryde.ps1 -Target Local` (or `-Target Neon`) with the Admin settings in your ignored local `.env`. The following direct CLI is also supported. Never commit credentials or put the password in a command argument:
 
 ```powershell
 $env:ADMIN_BOOTSTRAP_EMAIL = 'admin@example.com'
@@ -134,7 +134,7 @@ try {
 }
 ```
 
-The exact `ADMIN_BOOTSTRAP_CONFIRM` value is a deliberate one-time authorization guard. The password must contain 12 to 128 characters. The command creates a verified, active `ADMIN` account with an Argon2id password hash and an `ADMIN_BOOTSTRAPPED` audit record. It does not use public registration and does not dispatch an email. It is safe to rerun for the same active, verified Admin and will make no changes. It refuses to promote an existing non-Admin account or create a second initial Admin; additional Admin access must use a separately reviewed internal process. Never use a predictable default password, especially in preview or production.
+The exact `ADMIN_BOOTSTRAP_CONFIRM` value is an authorization guard. The password must contain 8 to 128 characters. The command creates a verified, active `ADMIN` account with an Argon2id password hash and an `ADMIN_BOOTSTRAPPED` audit record. It does not use public registration and does not dispatch an email. Rerunning with the same active, verified Admin and the current password makes no changes. Rerunning with a different password replaces that Admin password with a new Argon2id hash, increments its credential version, revokes existing refresh sessions, and records an `ADMIN_BOOTSTRAP_PASSWORD_UPDATED` audit event. It refuses to promote an existing non-Admin account or create a second initial Admin; additional Admin access must use a separately reviewed internal process. Never use a predictable default password, especially in preview or production.
 
 ## Development business fixtures
 

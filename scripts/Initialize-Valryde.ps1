@@ -3,8 +3,9 @@
 Initializes explicitly selected VALRYDE database tasks.
 .DESCRIPTION
 BootstrapAdmin invokes the existing audited, transactional first-admin CLI.
-An existing active verified Admin with the same email is left unchanged.
-It never resets that account's password or upgrades a different account.
+An existing active verified Admin with the same email has its password updated
+when the supplied password differs. The same password is a no-op. Existing
+sessions are revoked when a password changes; different accounts are rejected.
 The database connection is prompted securely. Admin seed values come from
 ADMIN_BOOTSTRAP_EMAIL, ADMIN_BOOTSTRAP_DISPLAY_NAME and ADMIN_BOOTSTRAP_PASSWORD
 in the ignored local .env (or explicit parameters). They are never committed
@@ -173,7 +174,7 @@ function Invoke-BootstrapAdmin {
         if ($LASTEXITCODE -ne 0) {
             throw "Admin bootstrap exited with code $LASTEXITCODE."
         }
-        Write-Host 'Admin bootstrap completed. If the account already existed, its original password remains unchanged.'
+        Write-Host 'Admin bootstrap completed. The same verified Admin now uses the configured password; unchanged credentials were not rewritten.'
     }
     finally {
         foreach ($name in $previous.Keys) {

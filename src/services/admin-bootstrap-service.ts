@@ -9,7 +9,7 @@ export interface AdminBootstrapInput {
 }
 
 export interface AdminBootstrapResult {
-  status: 'created' | 'already_exists';
+  status: 'created' | 'updated' | 'already_exists';
   userId: string;
 }
 
@@ -18,6 +18,7 @@ interface ExistingAdminRow {
   email: string;
   status: 'ACTIVE' | 'DISABLED';
   email_verified_at: Date | null;
+  password_hash: string | null;
 }
 
 interface ExistingUserRow {
@@ -45,12 +46,12 @@ export async function bootstrapFirstAdmin(
     await client.query('SELECT pg_advisory_xact_lock($1)', [8_642_100_002]);
 
     const adminResult = await client.query<ExistingAdminRow>(
-      `SELECT u.id, u.email::text, u.status, u.email_verified_at
+      `SELECT u.id, u.email::text, u.status, u.email_verified_at, u.password_hash
        FROM users u
        JOIN user_roles ur ON ur.user_id = u.id
        WHERE ur.role = 'ADMIN'
        ORDER BY u.created_at, u.id
-       LIMIT 1`,
+       LIMIT 1 FOR UPDATE OF u, ur`,
     );
     const existingAdmin = adminResult.rows[0];
     if (existingAdmin !== undefined) {
@@ -59,8 +60,31 @@ export async function bootstrapFirstAdmin(
         && existingAdmin.status === 'ACTIVE'
         && existingAdmin.email_verified_at !== null
       ) {
+        if (
+          existingAdmin.password_hash !== null
+          && await argon2.verify(existingAdmin.password_hash, input.password)
+        ) {
+          await client.query('COMMIT');
+          return { status: 'already_exists', userId: existingAdmin.id };
+        }
+
+        const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
+        await client.query(
+          `UPDATE users SET password_hash = $2, credentials_version = credentials_version + 1,
+           updated_at = now() WHERE id = $1`,
+          [existingAdmin.id, passwordHash],
+        );
+        await client.query(
+          'UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
+          [existingAdmin.id],
+        );
+        await client.query(
+          `INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, metadata)
+           VALUES ($1, 'ADMIN_BOOTSTRAP_PASSWORD_UPDATED', 'USER', $2, $3::jsonb)`,
+          [existingAdmin.id, existingAdmin.id, JSON.stringify({ source: 'INTERNAL_CLI' })],
+        );
         await client.query('COMMIT');
-        return { status: 'already_exists', userId: existingAdmin.id };
+        return { status: 'updated', userId: existingAdmin.id };
       }
       throw new AdminBootstrapConflictError(
         'An Admin account already exists; manage additional Admin access through an audited internal process',

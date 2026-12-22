@@ -54,6 +54,7 @@ describe('bootstrapFirstAdmin', () => {
         email: 'initial.admin@example.com',
         status: 'ACTIVE',
         email_verified_at: new Date(),
+        password_hash: await argon2.hash(validInput.password),
       },
     });
 
@@ -62,7 +63,39 @@ describe('bootstrapFirstAdmin', () => {
       userId: '6de53026-fdb3-403b-baa8-0ba1b53fdceb',
     });
     expect(database.statements.at(-1)?.sql).toBe('COMMIT');
-    expect(database.statements.some(({ sql }) => sql.includes('INSERT INTO'))).toBe(false);
+    expect(database.statements.some(({ sql }) => /INSERT INTO|UPDATE users|UPDATE refresh_tokens/.test(sql))).toBe(false);
+  });
+
+  it('updates only the same active verified Admin when the password differs', async () => {
+    const id = '6de53026-fdb3-403b-baa8-0ba1b53fdceb';
+    const oldHash = await argon2.hash('previous-password');
+    const database = new FakeDatabase({
+      existingAdmin: { id, email: 'initial.admin@example.com', status: 'ACTIVE',
+        email_verified_at: new Date(), password_hash: oldHash },
+    });
+    await expect(bootstrapFirstAdmin(database.asPool(), validInput)).resolves.toEqual({
+      status: 'updated', userId: id,
+    });
+    const update = database.findStatement('UPDATE users');
+    expect(update.sql).toContain('credentials_version = credentials_version + 1');
+    expect(await argon2.verify(update.values?.[1] as string, validInput.password)).toBe(true);
+    expect(database.findStatement('UPDATE refresh_tokens').values).toEqual([id]);
+    expect(database.findStatement('INSERT INTO audit_logs').sql).toContain('ADMIN_BOOTSTRAP_PASSWORD_UPDATED');
+    expect(database.statements.at(-1)?.sql).toBe('COMMIT');
+    expect(database.statements.some(({ sql }) => /INSERT INTO users|INSERT INTO user_roles/.test(sql))).toBe(false);
+  });
+
+  it.each([
+    { status: 'DISABLED' as const, email_verified_at: new Date() },
+    { status: 'ACTIVE' as const, email_verified_at: null },
+  ])('rejects a same-email unhealthy Admin without writing credentials', async (health) => {
+    const database = new FakeDatabase({
+      existingAdmin: { id: '6de53026-fdb3-403b-baa8-0ba1b53fdceb',
+        email: 'initial.admin@example.com', password_hash: null, ...health },
+    });
+    await expect(bootstrapFirstAdmin(database.asPool(), validInput)).rejects.toBeInstanceOf(AdminBootstrapConflictError);
+    expect(database.statements.at(-1)?.sql).toBe('ROLLBACK');
+    expect(database.statements.some(({ sql }) => /UPDATE users|UPDATE refresh_tokens|INSERT INTO/.test(sql))).toBe(false);
   });
 
   it('rolls back rather than creating a second or replacing an unhealthy Admin', async () => {
@@ -72,6 +105,7 @@ describe('bootstrapFirstAdmin', () => {
         email: 'different@example.com',
         status: 'ACTIVE',
         email_verified_at: new Date(),
+        password_hash: null,
       },
     });
 
@@ -133,6 +167,7 @@ interface ExistingAdmin {
   email: string;
   status: 'ACTIVE' | 'DISABLED';
   email_verified_at: Date | null;
+  password_hash: string | null;
 }
 
 class FakeDatabase {
