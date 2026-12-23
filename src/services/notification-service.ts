@@ -2,7 +2,10 @@ import type { ChallengeType } from '../domain/identity.js';
 import type { EmailConfig } from '../config.js';
 import type { EmailService } from './email-service.js';
 
+export type AuthEmailClient = 'COMMUTER_NATIVE';
+
 export interface AuthNotification {
+  client?: AuthEmailClient;
   type: ChallengeType;
   email: string;
   token: string;
@@ -29,7 +32,16 @@ export class EmailNotificationService implements NotificationService {
   async sendAuthChallenge(notification: AuthNotification): Promise<void> {
     const content = challengeContent(notification.type);
     const url = new URL(content.origin(this.config));
-    url.searchParams.set('token', notification.token);
+    if (notification.client === 'COMMUTER_NATIVE') {
+      // The native URL is a server-owned constant, never a destination supplied by a caller.
+      const path = notification.type === 'VERIFY_EMAIL' ? '/auth/verify-email'
+        : notification.type === 'RESET_PASSWORD' ? '/auth/reset-password'
+        : '/account/confirm-email-change';
+      url.href = 'https://valryde-api.vercel.app' + path;
+      url.hash = new URLSearchParams({ token: notification.token }).toString();
+    } else {
+      url.searchParams.set('token', notification.token);
+    }
     await this.email.send({
       to: notification.email,
       subject: content.subject,

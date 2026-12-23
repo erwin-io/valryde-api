@@ -33,6 +33,8 @@ const AuthTokensSchema = Type.Object({
   user: UserSchema,
 });
 
+const AuthEmailClientSchema = Type.Optional(Type.Literal('COMMUTER_NATIVE'));
+
 const errorResponses = {
   400: ErrorSchema,
   401: ErrorSchema,
@@ -60,12 +62,13 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
             password: PasswordSchema,
             displayName: Type.String({ minLength: 1, maxLength: 120 }),
             role: SelfRegistrationRoleSchema,
+            client: AuthEmailClientSchema,
           },
           { additionalProperties: false },
         ),
         response: {
           201: Type.Object({ user: UserSchema, message: Type.String() }),
-          ...errorResponses,
+          ...errorResponses, 503: ErrorSchema,
         },
       },
     },
@@ -103,12 +106,12 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         summary: 'Resend email verification instructions',
         description:
           'Public, enumeration-resistant request. Eligible unverified accounts receive a replacement, time-limited verification link subject to a resend cooldown.',
-        body: Type.Object({ email: EmailSchema }, { additionalProperties: false }),
-        response: { 202: MessageSchema, ...errorResponses },
+        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema }, { additionalProperties: false }),
+        response: { 202: MessageSchema, ...errorResponses, 503: ErrorSchema },
       },
     },
     async (request, reply) => {
-      await options.authService.resendEmailVerification(request.body.email);
+      await options.authService.resendEmailVerification(request.body.email, request.body.client);
       return reply.code(202).send({
         message: 'If an eligible account exists, verification instructions will be sent.',
       });
@@ -210,12 +213,12 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         operationId: 'requestPasswordReset',
         summary: 'Request password recovery',
         description: 'Public, enumeration-resistant password recovery request for an email address.',
-        body: Type.Object({ email: EmailSchema }, { additionalProperties: false }),
-        response: { 202: MessageSchema, ...errorResponses },
+        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema }, { additionalProperties: false }),
+        response: { 202: MessageSchema, ...errorResponses, 503: ErrorSchema },
       },
     },
     async (request, reply) => {
-      await options.authService.forgotPassword(request.body.email);
+      await options.authService.forgotPassword(request.body.email, request.body.client);
       return reply.code(202).send({
         message: 'If an eligible account exists, password recovery instructions will be sent.',
       });
@@ -320,7 +323,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         summary: 'Request an email-address change',
         description: 'Authenticated endpoint that sends verification for a new email address before applying it.',
         security: [{ bearerAuth: [] }],
-        body: Type.Object({ email: EmailSchema }, { additionalProperties: false }),
+        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema }, { additionalProperties: false }),
         response: { 202: MessageSchema, ...errorResponses, 503: ErrorSchema },
       },
     },
@@ -328,6 +331,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
       await options.authService.requestEmailChange(
         requireCurrentUser(request.currentUser),
         request.body.email,
+        request.body.client,
       );
       return reply.code(202).send({ message: 'Verify the new email address to complete the change.' });
     },

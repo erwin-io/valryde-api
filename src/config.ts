@@ -20,6 +20,10 @@ export interface AppConfig {
   authChallengeTtlMinutes: number;
   authResendCooldownSeconds: number;
   googleClientIds: string[];
+  /** Explicit public signing certificate allowlist for the Commuter Android app. Empty disables association. */
+  commuterAndroidSigningSha256?: string[];
+  /** Explicit operator activation only after assetlinks and physical dispatch verification. */
+  commuterNativeEmailLinks?: boolean;
   email: EmailConfig;
   /** Absent means place search is disabled. */
   geocoder?: GeocoderConfig;
@@ -91,6 +95,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('DATABASE_SCHEMA must be a lowercase PostgreSQL identifier');
   }
 
+  const signers = commuterAndroidSigningSha256(source.COMMUTER_ANDROID_SIGNING_SHA256);
+  const nativeLinks = source.COMMUTER_NATIVE_EMAIL_LINKS ?? 'false';
+  if (nativeLinks !== 'true' && nativeLinks !== 'false') {
+    throw new Error('COMMUTER_NATIVE_EMAIL_LINKS must be true or false');
+  }
+  const email = emailConfig(source, environment(source.NODE_ENV));
+  if (nativeLinks === 'true' && (signers.length === 0 || email.deliveryMode !== 'smtp')) {
+    throw new Error('COMMUTER_NATIVE_EMAIL_LINKS requires an explicit Android certificate allowlist and SMTP');
+  }
+
   return {
     environment: environment(source.NODE_ENV),
     host: source.HOST ?? '127.0.0.1',
@@ -123,10 +137,22 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       .split(',')
       .map((id) => id.trim())
       .filter(Boolean),
-    email: emailConfig(source, environment(source.NODE_ENV)),
+    commuterAndroidSigningSha256: signers,
+    commuterNativeEmailLinks: nativeLinks === 'true',
+    email,
     geocoder: geocoderConfig(source, environment(source.NODE_ENV)),
     trackingGatewayRead: trackingGatewayReadConfig(source, environment(source.NODE_ENV)),
   };
+}
+
+/** Accept only exact SHA-256 hex digests, either colon separated or contiguous. */
+function commuterAndroidSigningSha256(value: string | undefined): string[] {
+  if (!value?.trim()) return [];
+  const entries = value.split(',').map((entry) => entry.trim());
+  if (entries.length > 10 || entries.some((entry) =>
+    !/^(?:[0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})$/.test(entry),
+  )) throw new Error('COMMUTER_ANDROID_SIGNING_SHA256 must be a comma-separated allowlist of 1-10 exact SHA-256 certificate digests');
+  return [...new Set(entries.map((entry) => entry.replaceAll(':', '').toUpperCase().match(/../g)!.join(':')))];
 }
 
 // The live provider stays off until the owner approves its terms and usage (G6-D4).

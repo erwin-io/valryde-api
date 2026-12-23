@@ -66,8 +66,9 @@ export interface BuildAppOptions {
   readLiveTracking?: ReadPrivateLive;
 }
 
-// Location queries are private: these paths are logged without their query string.
-const locationQueryPaths = new Set(['/api/places/search', '/api/transit-routes/discover']);
+// Location queries and native callback challenges must never appear in Fastify request logs.
+const nativeCallbackPaths = ['/auth/verify-email', '/auth/reset-password', '/account/confirm-email-change'];
+const privateQueryPaths = new Set(['/api/places/search', '/api/transit-routes/discover', ...nativeCallbackPaths]);
 
 export function requestLogSerializer(request: {
   method: string;
@@ -78,7 +79,7 @@ export function requestLogSerializer(request: {
   const path = request.url.split('?', 1)[0] ?? '';
   return {
     method: request.method,
-    url: locationQueryPaths.has(path) ? path : request.url,
+    url: privateQueryPaths.has(path) ? path : request.url,
     hostname: request.hostname,
     remoteAddress: request.ip,
   };
@@ -204,6 +205,33 @@ export async function buildApp(options: BuildAppOptions) {
       },
     });
   });
+
+  // Public, exact Digital Asset Links metadata only, not a mobile web application.
+  app.get('/.well-known/assetlinks.json', { schema: { hide: true } }, async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const fingerprints = options.config.commuterAndroidSigningSha256 ?? [];
+    if (fingerprints.length === 0) {
+      return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    }
+    return [{
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'com.valryde.commuter',
+        sha256_cert_fingerprints: fingerprints,
+      },
+    }];
+  });
+
+  // No public callback UI or token-consuming GET. Avoid Fastify’s default 404 URL echo.
+  // This defense covers application logs/responses only; upstream HTTP platforms may log queries.
+  for (const path of nativeCallbackPaths) {
+    app.get(path, { schema: { hide: true } }, async (_request, reply) => reply
+      .header('Cache-Control', 'no-store')
+      .header('Referrer-Policy', 'no-referrer')
+      .code(404)
+      .send({ error: { code: 'NOT_FOUND', message: 'Not found' } }));
+  }
 
   app.get('/api/health', {
     schema: {

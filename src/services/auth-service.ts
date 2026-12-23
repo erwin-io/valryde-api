@@ -9,7 +9,7 @@ import { ApiError } from '../lib/api-error.js';
 import { randomToken, tokenHash } from '../lib/crypto.js';
 import type { IdentityRepository } from '../repositories/identity-repository.js';
 import type { GoogleIdentityService } from './google-identity-service.js';
-import { DisabledNotificationService, type NotificationService } from './notification-service.js';
+import { DisabledNotificationService, type NotificationService, type AuthEmailClient } from './notification-service.js';
 
 export interface ClientContext {
   userAgent: string | null;
@@ -48,7 +48,12 @@ export class AuthService {
     password: string;
     displayName: string;
     role: SelfRegistrationRole;
+    client?: AuthEmailClient;
   }): Promise<ReturnType<typeof toPublicUser>> {
+    this.assertNativeEmailAllowed(input.client);
+    if (input.client === 'COMMUTER_NATIVE' && input.role !== 'COMMUTER') {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Client is not supported for this registration role');
+    }
     const email = normalizeEmail(input.email);
     validatePassword(input.password);
     const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
@@ -65,7 +70,7 @@ export class AuthService {
       entityId: user.id,
       metadata: { role: input.role },
     });
-    await this.issueChallenge(user, 'VERIFY_EMAIL', false, true);
+    await this.issueChallenge(user, 'VERIFY_EMAIL', false, true, null, input.client);
     return toPublicUser(user);
   }
 
@@ -170,17 +175,19 @@ export class AuthService {
     await this.repository.revokeRefreshSession(tokenHash(refreshToken));
   }
 
-  async forgotPassword(email: string): Promise<void> {
+  async forgotPassword(email: string, client?: AuthEmailClient): Promise<void> {
+    this.assertNativeEmailAllowed(client);
     const user = await this.repository.findUserByEmail(normalizeEmail(email));
-    if (user !== null && user.status === 'ACTIVE') {
-      await this.issueChallenge(user, 'RESET_PASSWORD', true, true);
+    if (user !== null && user.status === 'ACTIVE' && (client === undefined || user.roles.includes('COMMUTER'))) {
+      await this.issueChallenge(user, 'RESET_PASSWORD', true, true, null, client);
     }
   }
 
-  async resendEmailVerification(email: string): Promise<void> {
+  async resendEmailVerification(email: string, client?: AuthEmailClient): Promise<void> {
+    this.assertNativeEmailAllowed(client);
     const user = await this.repository.findUserByEmail(normalizeEmail(email));
-    if (user !== null && user.status === 'ACTIVE' && user.emailVerifiedAt === null) {
-      await this.issueChallenge(user, 'VERIFY_EMAIL', true, true);
+    if (user !== null && user.status === 'ACTIVE' && user.emailVerifiedAt === null && (client === undefined || user.roles.includes('COMMUTER'))) {
+      await this.issueChallenge(user, 'VERIFY_EMAIL', true, true, null, client);
     }
   }
 
@@ -212,7 +219,11 @@ export class AuthService {
     });
   }
 
-  async requestEmailChange(user: User, newEmail: string): Promise<void> {
+  async requestEmailChange(user: User, newEmail: string, client?: AuthEmailClient): Promise<void> {
+    this.assertNativeEmailAllowed(client);
+    if (client === 'COMMUTER_NATIVE' && !user.roles.includes('COMMUTER')) {
+      throw new ApiError(403, 'FORBIDDEN', 'Client is not supported for this account');
+    }
     const email = normalizeEmail(newEmail);
     if (email === user.email.toLowerCase()) {
       throw new ApiError(409, 'CONFLICT', 'New email must differ from the current email');
@@ -226,6 +237,7 @@ export class AuthService {
       true,
       false,
       email,
+      client,
     );
     if (!delivered) {
       throw new ApiError(503, 'EMAIL_DELIVERY_UNAVAILABLE', 'Email delivery is temporarily unavailable');
@@ -277,12 +289,21 @@ export class AuthService {
     };
   }
 
+  private assertNativeEmailAllowed(client?: AuthEmailClient): void {
+    if (client !== undefined && (client !== 'COMMUTER_NATIVE' || this.config.commuterNativeEmailLinks !== true
+      || (this.config.commuterAndroidSigningSha256?.length ?? 0) === 0
+      || this.config.email.deliveryMode !== 'smtp' || this.notifications instanceof DisabledNotificationService)) {
+      throw new ApiError(503, 'EMAIL_DELIVERY_UNAVAILABLE', 'Native email delivery is temporarily unavailable');
+    }
+  }
+
   private async issueChallenge(
     user: User,
     type: ChallengeType,
     respectCooldown: boolean,
     suppressDeliveryFailure: boolean,
     pendingEmail: string | null = null,
+    client?: AuthEmailClient,
   ): Promise<boolean> {
     if (respectCooldown) {
       const active = await this.repository.findActiveChallenge(user.id, type);
@@ -303,7 +324,7 @@ export class AuthService {
       expiresAt: this.challengeExpiry(),
     });
     try {
-      await this.notifications.sendAuthChallenge({ type, email: user.email, token });
+      await this.notifications.sendAuthChallenge({ type, email: user.email, token, ...(client === undefined ? {} : { client }) });
       return true;
     } catch {
       await this.repository.invalidateChallenge(challenge.id);
