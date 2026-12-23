@@ -13,6 +13,7 @@ import { ApiError } from '../../src/lib/api-error.js';
 import type {
   AdminUserPage,
   AdminUserQuery,
+  CreateAdministratorInput,
   CreateChallengeInput,
   CreateRefreshSessionInput,
   CreateUserInput,
@@ -60,6 +61,27 @@ export class MemoryIdentityRepository implements IdentityRepository {
       updatedAt: now,
     };
     this.users.set(user.id, user);
+    return cloneUser(user);
+  }
+
+  async createAdministrator(input: CreateAdministratorInput): Promise<User> {
+    const actor = this.users.get(input.actorId);
+    if (!actor || actor.status !== 'ACTIVE' || !actor.emailVerifiedAt ||
+        !actor.roles.includes('ADMIN') || actor.credentialsVersion !== input.actorCredentialVersion) {
+      throw new ApiError(401, 'SESSION_REVOKED', 'The session is no longer valid');
+    }
+    if ([...this.users.values()].some(user => user.email.toLowerCase() === input.email.toLowerCase())) {
+      throw new ApiError(409, 'CONFLICT', 'An account with this email already exists');
+    }
+    const now = new Date();
+    const user: User = {
+      id: randomUUID(), email: input.email.toLowerCase(), passwordHash: input.passwordHash,
+      displayName: input.displayName, status: 'ACTIVE', emailVerifiedAt: now,
+      credentialsVersion: 1, roles: ['ADMIN'], createdAt: now, updatedAt: now,
+    };
+    this.users.set(user.id, user);
+    this.audits.push({ actorUserId: input.actorId, action: 'ADMIN_ACCOUNT_CREATED', entityType: 'USER',
+      entityId: user.id, metadata: { role: 'ADMIN', emailVerified: true, verificationMethod: 'ADMIN_PROVISIONED' } });
     return cloneUser(user);
   }
 

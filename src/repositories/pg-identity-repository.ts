@@ -5,6 +5,7 @@ import { ApiError } from '../lib/api-error.js';
 import type {
   AdminUserPage,
   AdminUserQuery,
+  CreateAdministratorInput,
   CreateChallengeInput,
   CreateRefreshSessionInput,
   CreateUserInput,
@@ -105,6 +106,44 @@ export class PgIdentityRepository implements IdentityRepository {
       if (isUniqueViolation(error)) {
         throw new ApiError(409, 'CONFLICT', 'An account with this email already exists');
       }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async createAdministrator(input: CreateAdministratorInput): Promise<User> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Fence privileged creation against concurrent credential or status changes.
+      const actor = await client.query(
+        `SELECT u.id FROM users u WHERE u.id = $1 AND u.credentials_version = $2
+          AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL
+          AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role = 'ADMIN')
+          FOR UPDATE OF u`, [input.actorId, input.actorCredentialVersion],
+      );
+      if (actor.rowCount !== 1) throw new ApiError(401, 'SESSION_REVOKED', 'The session is no longer valid');
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO users(email, password_hash, display_name, email_verified_at)
+         VALUES ($1, $2, $3, now()) RETURNING id`,
+        [input.email, input.passwordHash, input.displayName],
+      );
+      const id = result.rows[0]?.id;
+      if (!id) throw new Error('Administrator insert returned no identifier');
+      await client.query("INSERT INTO user_roles(user_id, role) VALUES ($1, 'ADMIN')", [id]);
+      await client.query(
+        `INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, 'ADMIN_ACCOUNT_CREATED', 'USER', $2, $3::jsonb)`,
+        [input.actorId, id, JSON.stringify({ role: 'ADMIN', emailVerified: true, verificationMethod: 'ADMIN_PROVISIONED' })],
+      );
+      const created = await client.query<UserRow>(`${userSelect} WHERE u.id = $1 GROUP BY u.id`, [id]);
+      if (!created.rows[0]) throw new Error('Administrator could not be loaded');
+      await client.query('COMMIT');
+      return mapUser(created.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (isUniqueViolation(error)) throw new ApiError(409, 'CONFLICT', 'An account with this email already exists');
       throw error;
     } finally {
       client.release();

@@ -1,3 +1,4 @@
+import argon2 from 'argon2';
 import type { FastifyPluginAsync } from 'fastify';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
@@ -6,7 +7,7 @@ import { toPublicUser } from '../domain/identity.js';
 import { ApiError } from '../lib/api-error.js';
 import { OpenApiTags } from '../openapi.js';
 import type { IdentityRepository } from '../repositories/identity-repository.js';
-import { ErrorSchema, RoleSchema, UserSchema } from '../schemas/common.js';
+import { EmailSchema, ErrorSchema, RoleSchema, UserSchema } from '../schemas/common.js';
 
 export interface AdminUserRoutesOptions {
   repository: IdentityRepository;
@@ -17,6 +18,53 @@ export const adminUserRoutes: FastifyPluginAsync<AdminUserRoutesOptions> = async
   options,
 ) => {
   const fastify = instance.withTypeProvider<TypeBoxTypeProvider>();
+
+  fastify.post(
+    '/administrators',
+    {
+      preHandler: fastify.requireRoles('ADMIN'),
+      // Fastify otherwise removes additional properties before validation. Reject role overrides.
+      preValidation: async request => {
+        if (request.body && typeof request.body === 'object' &&
+            Object.keys(request.body).some(key => !['email', 'displayName', 'password', 'currentPassword'].includes(key))) {
+          throw new ApiError(400, 'VALIDATION_ERROR', 'Unexpected administrator creation field');
+        }
+      },
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+      schema: {
+        tags: [OpenApiTags.accounts],
+        operationId: 'createAdministrator',
+        summary: 'Provision a verified administrator',
+        description: 'Only a verified authenticated administrator with current password proof may create a new administrator. Email verification is administratively attested; no email is sent. Existing accounts are not modified.',
+        security: [{ bearerAuth: [] }],
+        body: Type.Object({
+          email: EmailSchema,
+          displayName: Type.String({ minLength: 1, maxLength: 120, pattern: '\\S' }),
+          password: Type.String({ minLength: 8, maxLength: 128 }),
+          currentPassword: Type.String({ minLength: 8, maxLength: 128 }),
+        }, { additionalProperties: false }),
+        response: {
+          201: Type.Object({ user: UserSchema }),
+          400: ErrorSchema, 401: ErrorSchema, 403: ErrorSchema, 409: ErrorSchema, 429: ErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const actor = request.currentUser;
+      if (!actor) throw new ApiError(401, 'AUTH_REQUIRED', 'Authentication is required');
+      if (!actor.passwordHash || !(await argon2.verify(actor.passwordHash, request.body.currentPassword).catch(() => false))) {
+        throw new ApiError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect');
+      }
+      const user = await options.repository.createAdministrator({
+        actorId: actor.id,
+        actorCredentialVersion: actor.credentialsVersion,
+        email: request.body.email.trim().toLowerCase(),
+        displayName: request.body.displayName.trim(),
+        passwordHash: await argon2.hash(request.body.password, { type: argon2.argon2id }),
+      });
+      return reply.code(201).send({ user: toPublicUser(user) });
+    },
+  );
 
   fastify.get(
     '/',

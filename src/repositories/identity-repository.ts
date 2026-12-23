@@ -16,6 +16,14 @@ export interface CreateUserInput {
   emailVerifiedAt?: Date | null;
 }
 
+export interface CreateAdministratorInput {
+  actorId: string;
+  actorCredentialVersion: number;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+}
+
 export interface CreateChallengeInput {
   userId: string;
   email: string;
@@ -66,6 +74,7 @@ export interface AdminUserPage {
 
 export interface IdentityRepository {
   createUser(input: CreateUserInput): Promise<User>;
+  createAdministrator(input: CreateAdministratorInput): Promise<User>;
   findUserById(id: string): Promise<User | null>;
   findUserByEmail(email: string): Promise<User | null>;
   listUsers(query: AdminUserQuery): Promise<AdminUserPage>;
