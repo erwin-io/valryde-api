@@ -17,6 +17,10 @@ const PlaceSchema = Type.Object({
   label: Type.String(),
   lat: Type.Number(),
   lng: Type.Number(),
+  viewport: Type.Optional(Type.Object({
+    kind: Type.Union([Type.Literal('region'), Type.Literal('city'), Type.Literal('district'), Type.Literal('street'), Type.Literal('address'), Type.Literal('place')]),
+    bounds: Type.Optional(Type.Tuple([Type.Number(), Type.Number(), Type.Number(), Type.Number()])),
+  })),
 });
 
 export const placeRoutes: FastifyPluginAsync<PlaceRoutesOptions> = async (instance, options) => {
@@ -40,7 +44,7 @@ export const placeRoutes: FastifyPluginAsync<PlaceRoutesOptions> = async (instan
         operationId: 'searchPlaces',
         summary: 'Search places by name',
         description:
-          'Any authenticated role. Server-side geocoder proxy biased to the Philippines; clients never call the provider directly. Returns only id/name/label/lat/lng and the attribution clients must display. Queries and coordinates are not stored or logged. 503 GEOCODER_UNAVAILABLE when the provider is disabled or failing; route search and discovery keep working.',
+          'Any authenticated role. Server-side geocoder proxy biased to the Philippines; clients never call the provider directly. Returns id/name/label/lat/lng, optionally normalized viewport metadata with includeViewport=true, and the attribution clients must display. Queries and coordinates are not stored or logged. 503 GEOCODER_UNAVAILABLE when the provider is disabled or failing; route search and discovery keep working.',
         security: [{ bearerAuth: [] }],
         querystring: Type.Object(
           {
@@ -48,6 +52,7 @@ export const placeRoutes: FastifyPluginAsync<PlaceRoutesOptions> = async (instan
             lat: Type.Optional(Type.Number({ minimum: 4.0, maximum: 21.5 })),
             lng: Type.Optional(Type.Number({ minimum: 116.0, maximum: 127.0 })),
             limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, default: 5 })),
+            includeViewport: Type.Optional(Type.Boolean()),
           },
           { additionalProperties: false },
         ),
@@ -68,7 +73,9 @@ export const placeRoutes: FastifyPluginAsync<PlaceRoutesOptions> = async (instan
       const q = request.query.q.trim();
       if (q.length < 2) throw new ApiError(400, 'VALIDATION_ERROR', 'q must contain at least 2 characters');
       const bias = lat === undefined || lng === undefined ? cebuCityCenter : { lat, lng };
-      const places = await options.geocoderService.search(q, bias, request.query.limit ?? 5);
+      const places = request.query.includeViewport
+        ? await options.geocoderService.search(q, bias, request.query.limit ?? 5, true)
+        : await options.geocoderService.search(q, bias, request.query.limit ?? 5);
       return { places, attribution: '© OpenStreetMap contributors' };
     },
   );

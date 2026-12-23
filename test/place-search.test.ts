@@ -110,6 +110,22 @@ describe('Photon geocoder adapter', () => {
     expect(fetch.calls[0]?.init?.redirect).toBe('error');
   });
 
+  it('normalizes opt-in Photon envelopes and discards invalid or out-of-country bounds', async () => {
+    const features = [
+      photonFeature({ type: 'city', extent: [123.8, 10.4, 124, 10.2] }),
+      photonFeature({ type: 'district', osm_id: 2, extent: [123.8, 10.2, 124, 10.4] }),
+      photonFeature({ osm_id: 3, extent: [0, 10.4, 124, 10.2] }),
+      photonFeature({ type: 'street', osm_id: 4, extent: [123.8, 10.4, 123.89, 10.2] }),
+    ];
+    const adapter = new PhotonGeocoderService('https://photon.test/', fakeFetch(() => json({features})).impl);
+    const places = await adapter.search('cebu', {lat: 10.3, lng: 123.9}, 5, true);
+    expect(places.map(place => place.viewport)).toEqual([
+      {kind: 'city', bounds: [123.8, 10.2, 124, 10.4]},
+      {kind: 'district'}, {kind: 'place'}, {kind: 'street'},
+    ]);
+    expect((await adapter.search('cebu', {lat: 10.3, lng: 123.9}, 5)).every(place => !place.viewport)).toBe(true);
+  });
+
   it.each([
     ['non-2xx', () => json({ message: 'down' }, 502)],
     ['malformed JSON', () => Promise.resolve(new Response('<html>', { status: 200 }))],
@@ -156,9 +172,9 @@ describe('geocoder configuration', () => {
 describe('GET /api/places/search', () => {
   class RecordingGeocoder implements GeocoderService {
     readonly calls: Array<{ query: string; bias: GeoPoint; limit: number }> = [];
-    async search(query: string, bias: GeoPoint, limit: number): Promise<Place[]> {
+    async search(query: string, bias: GeoPoint, limit: number, includeViewport = false): Promise<Place[]> {
       this.calls.push({ query, bias, limit });
-      return [{ id: 'osm:N:1', name: 'Fuente Osmeña', label: 'Fuente Osmeña, Cebu City', lat: 10.31, lng: 123.89 }];
+      return [{ id: 'osm:N:1', name: 'Fuente Osmeña', label: 'Fuente Osmeña, Cebu City', lat: 10.31, lng: 123.89, ...(includeViewport ? {viewport: {kind: 'place', bounds: [123.88, 10.30, 123.90, 10.32]}} : {}) }];
     }
   }
 
@@ -202,6 +218,13 @@ describe('GET /api/places/search', () => {
       attribution: '© OpenStreetMap contributors',
     });
     expect(geocoder.calls).toEqual([{ query: 'fuente', bias: { lat: 10.3157, lng: 123.8854 }, limit: 5 }]);
+  });
+
+  it('serializes viewport only on explicit opt-in without changing the mobile contract', async () => {
+    const response = await search('/api/places/search?q=fuente&includeViewport=true');
+    expect(response.statusCode).toBe(200);
+    expect(response.json<{places: Place[]}>().places[0]!.viewport).toEqual({kind: 'place', bounds: [123.88, 10.30, 123.90, 10.32]});
+    expect((await search('/api/places/search?q=fuente')).json<{places: Place[]}>().places[0]).not.toHaveProperty('viewport');
   });
 
   it.each([

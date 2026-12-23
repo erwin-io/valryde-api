@@ -1,11 +1,20 @@
 import { ApiError } from '../lib/api-error.js';
 
+export type PlaceKind = 'region' | 'city' | 'district' | 'street' | 'address' | 'place';
+
+export interface PlaceViewport {
+  kind: PlaceKind;
+  /** WGS84 [west, south, east, north], if the provider supplies a usable extent. */
+  bounds?: [number, number, number, number];
+}
+
 export interface Place {
   id: string;
   name: string;
   label: string;
   lat: number;
   lng: number;
+  viewport?: PlaceViewport;
 }
 
 export interface GeoPoint {
@@ -15,7 +24,7 @@ export interface GeoPoint {
 
 /** Replaceable place-search adapter; the API never exposes a raw provider response. */
 export interface GeocoderService {
-  search(query: string, bias: GeoPoint, limit: number): Promise<Place[]>;
+  search(query: string, bias: GeoPoint, limit: number, includeViewport?: boolean): Promise<Place[]>;
 }
 
 // Philippines envelope shared with the request validation (G6 proposal §2).
@@ -51,7 +60,7 @@ export class PhotonGeocoderService implements GeocoderService {
     private readonly timeoutMs = 3000,
   ) {}
 
-  async search(query: string, bias: GeoPoint, limit: number): Promise<Place[]> {
+  async search(query: string, bias: GeoPoint, limit: number, includeViewport = false): Promise<Place[]> {
     const url = new URL('api', this.baseUrl);
     url.search = new URLSearchParams({
       q: query,
@@ -83,7 +92,7 @@ export class PhotonGeocoderService implements GeocoderService {
     const features = (body as { features?: unknown } | null)?.features;
     if (!Array.isArray(features)) throw unavailable();
     return features
-      .map((feature) => toPlace(feature as PhotonFeature))
+      .map((feature) => toPlace(feature as PhotonFeature, includeViewport))
       .filter((place): place is Place => place !== null)
       .slice(0, limit);
   }
@@ -93,8 +102,8 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
-// Copies only the five public fields; anything else the provider returns is discarded.
-function toPlace(feature: PhotonFeature): Place | null {
+// Copies only the approved public fields; provider metadata is opt-in and normalized.
+function toPlace(feature: PhotonFeature, includeViewport: boolean): Place | null {
   const props = feature.properties ?? {};
   const coordinates = feature.geometry?.coordinates;
   if (feature.geometry?.type !== 'Point' || !Array.isArray(coordinates)) return null;
@@ -115,5 +124,29 @@ function toPlace(feature: PhotonFeature): Place | null {
     .filter((part, index, parts): part is string => part !== undefined && parts.indexOf(part) === index)
     .join(', ');
 
-  return { id: `osm:${osmType}:${osmId}`, name, label, lat, lng };
+  const place: Place = { id: `osm:${osmType}:${osmId}`, name, label, lat, lng };
+  if (includeViewport) place.viewport = viewport(props, lat, lng);
+  return place;
+}
+
+
+function viewport(props: Record<string, unknown>, lat: number, lng: number): PlaceViewport {
+  const type = text(props.type);
+  const kind: PlaceKind =
+    type === 'state' || type === 'county' || type === 'country' ? 'region' :
+    type === 'city' || type === 'town' || type === 'village' || type === 'locality' ? 'city' :
+    type === 'district' || type === 'suburb' || type === 'neighbourhood' ? 'district' :
+    type === 'street' ? 'street' : type === 'house' || type === 'address' ? 'address' : 'place';
+  const extent = props.extent;
+  // Photon returns its envelope as [west, north, east, south], not GeoJSON bbox.
+  // https://github.com/komoot/photon/discussions/708
+  if (Array.isArray(extent) && extent.length === 4 &&
+      extent.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
+    const [west, north, east, south] = extent as [number, number, number, number];
+    if (west < east && south < north && insidePhilippines(south, west) && insidePhilippines(north, east) &&
+        lng >= west && lng <= east && lat >= south && lat <= north) {
+      return { kind, bounds: [west, south, east, north] };
+    }
+  }
+  return { kind };
 }
