@@ -205,7 +205,7 @@ export class AuthService {
   }
 
   async changePassword(user: User, currentPassword: string, newPassword: string): Promise<void> {
-    validatePassword(newPassword);
+    validatePassword(newPassword, user.roles.includes('ADMIN') ? 8 : 12);
     if (user.passwordHash === null || !(await argon2.verify(user.passwordHash, currentPassword))) {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect');
     }
@@ -394,8 +394,8 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function validatePassword(password: string): void {
-  if (password.length < 12 || password.length > 128) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'Password must contain 12 to 128 characters');
+function validatePassword(password: string, minimum = 12): void {
+  if (password.length < minimum || password.length > 128) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `Password must contain ${minimum} to 128 characters`);
   }
 }

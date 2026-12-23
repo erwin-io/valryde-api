@@ -294,10 +294,10 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         tags: [OpenApiTags.accounts],
         operationId: 'changeCurrentUserPassword',
         summary: 'Change the current user password',
-        description: 'Authenticated endpoint requiring the current password; prior sessions are invalidated.',
+        description: 'Authenticated endpoint requiring the current password; Admin passwords require 8–128 characters, other roles 12–128. Prior sessions are invalidated.',
         security: [{ bearerAuth: [] }],
         body: Type.Object(
-          { currentPassword: LoginPasswordSchema, newPassword: PasswordSchema },
+          { currentPassword: LoginPasswordSchema, newPassword: LoginPasswordSchema },
           { additionalProperties: false },
         ),
         response: { 204: Type.Null(), ...errorResponses },

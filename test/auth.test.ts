@@ -100,6 +100,31 @@ describe('authentication and RBAC', () => {
     return { user, tokens, headers: { authorization: `Bearer ${tokens.accessToken}` } };
   }
 
+  it('accepts an eight-character Admin password, rejects seven, verifies the current password and revokes sessions', async () => {
+    const {user, tokens, headers} = await adminLogin();
+    const change = (currentPassword: string, newPassword: string) =>
+      app.inject({ method: 'POST', url: '/api/auth/me/change-password', headers, payload: { currentPassword, newPassword } });
+    expect((await change('Demo!123', '1234567')).statusCode).toBe(400);
+    expect((await change('Demo!123', 'x'.repeat(129))).statusCode).toBe(400);
+    expect((await change('incorrect', '12345678')).statusCode).toBe(401);
+    expect((await change('Demo!123', '12345678')).statusCode).toBe(204);
+    expect((await app.inject({method:'GET',url:'/api/auth/me',headers})).statusCode).toBe(401);
+    expect((await app.inject({method:'POST',url:'/api/auth/refresh',payload:{refreshToken:tokens.refreshToken}})).statusCode).toBe(401);
+    expect((await app.inject({method:'POST',url:'/api/auth/login',payload:{email:user.email,password:'12345678'}})).statusCode).toBe(200);
+  });
+
+  it('retains the twelve-character change-password minimum for non-Admin accounts', async () => {
+    const user = await repository.createUser({
+      email:'commuter-length@example.test', passwordHash:await argon2.hash('current-password'),
+      displayName:'Commuter', role:'COMMUTER', emailVerifiedAt:new Date(),
+    });
+    const login = await app.inject({method:'POST',url:'/api/auth/login',payload:{email:user.email,password:'current-password'}});
+    const headers = {authorization:`Bearer ${login.json<{accessToken:string}>().accessToken}`};
+    const response = await app.inject({method:'POST',url:'/api/auth/me/change-password',headers,
+      payload:{currentPassword:'current-password',newPassword:'12345678'}});
+    expect(response.statusCode).toBe(400);
+  });
+
   async function enableCapturedEmail() {
     await app.close();
     app = await buildApp({ config: { ...config, email: {
