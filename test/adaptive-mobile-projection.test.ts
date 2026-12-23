@@ -6,13 +6,23 @@ const live:PrivateLiveRecord={schemaVersion:1,jeepneyId:'vehicle',writerFence:'1
   position:{latitude:10.32,longitude:123.9,heading:90,fixTime:iso(0)}};
 const authority={scope:{kind:'route-direction' as const,id:'route'},snapshotAt:iso(1000),
   availability:'AVAILABLE' as const,vehicles:[{jeepneyId:'vehicle',directionId:'route',writerFence:'1',
-    contextVersion:'1',corridorM:100,leaseExpiresAt:iso(10_000)}]};
+    contextVersion:'1',corridorM:100,leaseExpiresAt:iso(10_000),plateNo:'ABC 1234',colorHex:'#12aabb'}]};
 it('independent entitlement allows current measured Redis fix without extending lease or exposing private metadata',async()=>{
   const result=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',live]]));
   expect(result.vehicles).toHaveLength(1);
-  expect(result.vehicles[0]).toMatchObject({availableUntil:iso(10_000),position:{fixTime:iso(0)}});
+  expect(result.vehicles[0]).toMatchObject({availableUntil:iso(10_000),position:{fixTime:iso(0)},plateNo:'ABC 1234',colorHex:'#12AABB'});
   expect(result.vehicles[0]).not.toHaveProperty('writerFence');
   expect(result.vehicles[0]).not.toHaveProperty('contextVersion');
+});
+it('uses authoritative metadata only and does not expand fleet DTO', async()=>{
+  const forged = {...live, plateNo:'FORGED', colorHex:'#ffffff', operatorId:'private'};
+  const commuter = await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',forged]]));
+  expect(commuter.vehicles[0]).toMatchObject({plateNo:'ABC 1234',colorHex:'#12AABB'});
+  expect(commuter.vehicles[0]).not.toHaveProperty('operatorId');
+  const fleet = await projectAdaptiveMobile({...authority,scope:{kind:'fleet-group',id:'group'}},async()=>new Map([['vehicle',forged]]));
+  expect(fleet.vehicles).toHaveLength(1);
+  expect(fleet.vehicles[0]).not.toHaveProperty('plateNo');
+  expect(fleet.vehicles[0]).not.toHaveProperty('colorHex');
 });
 it('rejects wrong generation, wrong route, scope-ineligible and expired Redis positions; outage fails closed',async()=>{
   for(const change of [{writerFence:'2'},{contextVersion:'2'},{directionId:'other'},

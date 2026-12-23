@@ -54,14 +54,27 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
 
     query.mockResolvedValueOnce({ rows: [{ authorized: true, snapshot_at: at, available: true, jeepney_id: jeepney,
       direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE',
-      heading: 0, traccar_device_id: 'private', plate_no: 'private', operator_id: 'private', revision: 'private' }] });
+      heading: 0, traccar_device_id: 'private', plate_no: 'ABC 1234', color_hex: '#33aacc', operator_id: 'private', revision: 'private' }] });
     const allowed = await get(direction, 'COMMUTER');
     expect(allowed.headers['cache-control']).toBe('no-store');
     expect(allowed.json()).toEqual({ schemaVersion: 1, scope: { kind: 'route-direction', id },
       snapshotAt: at.toISOString(), availability: 'AVAILABLE', vehicles: [{
         jeepneyId: jeepney, directionId: id, routeCompliance: 'ON_ROUTE', availableUntil: at.toISOString(),
+        plateNo: 'ABC 1234', colorHex: '#33AACC',
         position: { latitude: 10, longitude: 123, heading: 0, fixTime: at.toISOString() },
       }] });
     expect(query.mock.calls[2]?.[1]).toEqual([id, 1001]);
+    expect(query.mock.calls[2]?.[0]).toContain('j.plate_no::text');
+    const row = { authorized: true, snapshot_at: at, available: true, jeepney_id: jeepney,
+      direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE', heading: 0 };
+    query.mockResolvedValueOnce({ rows: [{ ...row, plate_no: 'ABC 1234', color_hex: '#112233' }] });
+    const fleet = await get(group, 'OPERATOR');
+    expect(fleet.json<{ vehicles: unknown[] }>().vehicles[0]).toEqual({ jeepneyId: jeepney, directionId: id, routeCompliance: 'ON_ROUTE',
+      availableUntil: at.toISOString(), position: { latitude: 10, longitude: 123, heading: 0, fixTime: at.toISOString() } });
+    expect(query.mock.calls[3]?.[0]).not.toContain('j.plate_no::text');
+    query.mockResolvedValueOnce({ rows: [{ ...row, plate_no: ' ', color_hex: 'invalid' }] });
+    const invalidMetadata = await get(direction, 'COMMUTER');
+    expect(invalidMetadata.json<{ vehicles: unknown[] }>().vehicles[0]).not.toHaveProperty('plateNo');
+    expect(invalidMetadata.json<{ vehicles: unknown[] }>().vehicles[0]).not.toHaveProperty('colorHex');
   } finally { await app.close(); }
 });

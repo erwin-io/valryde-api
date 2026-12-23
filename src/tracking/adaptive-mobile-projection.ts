@@ -19,6 +19,16 @@ export interface PrivateLiveRecord {
 }
 export type ReadPrivateLive = (jeepneyIds: readonly string[]) => Promise<ReadonlyMap<string, PrivateLiveRecord>>;
 
+export interface PublicVehicleMetadata { plateNo?: string; colorHex?: string }
+
+/** Registered public display metadata only, never inferred from live records. */
+export function publicVehicleMetadata(plate: unknown, color: unknown): PublicVehicleMetadata {
+  return {
+    ...(typeof plate === 'string' && plate.trim().length > 0 && plate.length <= 32 ? { plateNo: plate.trim() } : {}),
+    ...(typeof color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(color) ? { colorHex: color.toUpperCase() } : {}),
+  };
+}
+
 /** Candidate mobile projection for a future checkpoint cutover. The
  * entitlement query remains authoritative for business visibility. No route,
  * mapping or lease authority is inferred from Redis alone. */
@@ -50,6 +60,7 @@ export async function projectAdaptiveMobile(entitlements: Entitlements, readLive
         !Number.isFinite(record.distanceM) || record.distanceM > authority.corridorM || record.distanceM < 0)) return [];
     return [{
       jeepneyId: authority.jeepneyId, directionId: authority.directionId, routeCompliance: record.routeCompliance,
+      ...(entitlements.scope.kind === 'route-direction' ? publicVehicleMetadata(authority.plateNo, authority.colorHex) : {}),
       availableUntil: new Date(expiry).toISOString(),
       position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString() },
     }];

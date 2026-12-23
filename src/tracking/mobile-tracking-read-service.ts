@@ -1,6 +1,6 @@
 import type pg from 'pg';
 
-import { projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
+import { publicVehicleMetadata, projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
 import { ApiError } from '../lib/api-error.js';
 
 const maximumVehicles = 1_000;
@@ -21,6 +21,8 @@ interface SnapshotRow {
   context_version: string | null;
   lease_expires_at: Date | null;
   corridor_m: number | null;
+  plate_no: string | null;
+  color_hex: string | null;
 }
 
 // Scope authorization, eligibility and snapshot clock share one database view.
@@ -54,7 +56,9 @@ candidates AS (
     s.heading, s.fix_time, LEAST(s.fresh_until, lease.expires_at) AS available_until,
     s.route_compliance AS compliance, s.writer_fence::text AS writer_fence,
     s.context_version::text AS context_version, lease.expires_at AS lease_expires_at,
-    ${direction ? 'scope.corridor_m' : 'NULL::integer'} AS corridor_m
+    ${direction ? 'scope.corridor_m' : 'NULL::integer'} AS corridor_m,
+    ${direction ? 'j.plate_no::text' : 'NULL::text'} AS plate_no,
+    ${direction ? 'j.color_hex' : 'NULL::text'} AS color_hex
   FROM scope
   ${direction ? `
   JOIN vehicle_latest_states s ON s.route_direction_id = scope.id
@@ -123,6 +127,7 @@ export class MobileTrackingReadService {
         jeepneyId: row.jeepney_id, directionId: row.direction_id, writerFence: row.writer_fence,
         contextVersion: row.context_version, leaseExpiresAt: row.lease_expires_at.toISOString(),
         corridorM: row.corridor_m,
+        ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
       }]);
     return { scope: { kind, id }, snapshotAt: first.snapshot_at.toISOString(),
       availability: first.available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const, vehicles };
@@ -139,6 +144,7 @@ export class MobileTrackingReadService {
         row.fix_time === null || row.available_until === null || row.compliance === null ? [] : [{
           jeepneyId: row.jeepney_id,
           directionId: row.direction_id,
+          ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
           routeCompliance: row.compliance,
           availableUntil: row.available_until.toISOString(),
           position: { latitude: row.latitude, longitude: row.longitude,

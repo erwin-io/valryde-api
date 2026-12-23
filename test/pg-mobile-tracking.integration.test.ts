@@ -37,8 +37,9 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await insert('drivers', { id: driver, user_id: driverUser, operator_id: op });
     await insert('fleet_groups', { id: group, operator_id: op, name: 'Synthetic Group' });
     await insert('fleet_group_drivers', { group_id: group, driver_id: driver });
+    const plate = 'VR-' + jeepney.slice(0, 24);
     await insert('jeepneys', { id: jeepney, operator_id: op, created_by_user_id: owner,
-      plate_no: jeepney, color_hex: '#112233', status: 'ACTIVE' });
+      plate_no: plate, color_hex: '#112233', status: 'ACTIVE' });
     await insert('fleet_group_jeepneys', { group_id: group, jeepney_id: jeepney });
     await insert('transit_routes', { id: route, route_code: route, public_name: 'Synthetic Route',
       route_color_hex: '#123456', status: 'ACTIVE' });
@@ -72,7 +73,33 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
       WHERE j.id = $1`, [jeepney, direction]);
 
     const read = new MobileTrackingReadService(client);
-    expect((await read.direction(direction)).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
+    // A dedicated read-only role must not rely on owner privileges or unrelated identity tables.
+    const readerRole = 'commuter_reader_' + randomUUID().replaceAll('-', '');
+    const schema = process.env.TEST_DATABASE_SCHEMA ?? 'dbo';
+    if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error('Invalid fixture schema');
+    await client.query(`CREATE ROLE "${readerRole}" NOLOGIN`);
+    await client.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${readerRole}"`);
+    await client.query(`GRANT SELECT ON route_directions, transit_routes, fleet_groups, operators,
+      fleet_group_drivers, drivers, tracking_bridge_leases, vehicle_latest_states, jeepneys,
+      fleet_group_jeepneys, traccar_device_mappings, gps_devices, gps_setup_requests,
+      vehicle_applications TO "${readerRole}"`);
+    await client.query(`SET LOCAL ROLE "${readerRole}"`);
+    try {
+      expect((await read.direction(direction)).vehicles).toMatchObject([{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233'}]);
+      const fleet = await read.group(group, actor(owner, ['OPERATOR']));
+      expect(fleet.vehicles).toHaveLength(1);
+      expect(fleet.vehicles[0]).not.toHaveProperty('plateNo');
+      expect(fleet.vehicles[0]).not.toHaveProperty('colorHex');
+      await expect(read.group(group, actor(otherOwner, ['OPERATOR']))).rejects.toMatchObject({statusCode:404});
+      const privileges = await client.query<{ writable:boolean; identity_readable:boolean }>(
+        "SELECT has_table_privilege(current_user,'jeepneys','INSERT,UPDATE,DELETE') AS writable," +
+        " has_table_privilege(current_user,'users','SELECT') AS identity_readable");
+      expect(privileges.rows[0]).toEqual({writable:false,identity_readable:false});
+    } finally { await client.query('RESET ROLE'); }
+
+    expect((await read.direction(direction)).vehicles).toMatchObject([{ jeepneyId: jeepney, plateNo: plate, colorHex: '#112233' }]);
+    expect((await read.group(group, actor(owner, ['OPERATOR']))).vehicles[0]).not.toHaveProperty('plateNo');
+    expect((await read.group(group, actor(owner, ['OPERATOR']))).vehicles[0]).not.toHaveProperty('colorHex');
     expect((await read.group(group, actor(owner, ['OPERATOR']))).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
     expect((await read.group(group, actor(driverUser, ['DRIVER']))).vehicles).toMatchObject([{ jeepneyId: jeepney }]);
     await expect(read.group(group, actor(otherOwner, ['OPERATOR']))).rejects.toMatchObject({ statusCode: 404 });
@@ -115,7 +142,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     };
     const readHot = async () => new Map([[jeepney, hot]]);
     expect(await projectAdaptiveMobile(entitlement,readHot)).toMatchObject({
-      availability:'AVAILABLE',vehicles:[{jeepneyId:jeepney,position:{latitude:10.301}}],
+      availability:'AVAILABLE',vehicles:[{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233',position:{latitude:10.301}}],
     });
     const admin = new AdminTrackingReadService(client,readHot);
     expect(await admin.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'CURRENT',
