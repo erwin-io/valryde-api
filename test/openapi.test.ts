@@ -101,6 +101,7 @@ describe('OpenAPI documentation', () => {
     expect(document.paths['/places/search']?.get?.security).toEqual([{ bearerAuth: [] }]);
     expect(document.paths['/auth/me']?.get?.security).toEqual([{ bearerAuth: [] }]);
     expect(document.paths['/admin/users/']?.get?.security).toEqual([{ bearerAuth: [] }]);
+    expect(document.paths['/admin/users/{userId}']?.get?.security).toEqual([{ bearerAuth: [] }]);
   });
 
   it('publishes the approved G1 directory operations as protected fleet contracts', () => {

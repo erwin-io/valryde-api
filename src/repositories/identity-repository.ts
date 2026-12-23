@@ -51,15 +51,28 @@ export interface RotateRefreshResult {
   user?: User;
 }
 
+export interface AdminUserQuery {
+  role?: Role;
+  status?: UserStatus;
+  q?: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminUserPage {
+  users: User[];
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+}
+
 export interface IdentityRepository {
   createUser(input: CreateUserInput): Promise<User>;
   findUserById(id: string): Promise<User | null>;
   findUserByEmail(email: string): Promise<User | null>;
-  listUsers(): Promise<User[]>;
+  listUsers(query: AdminUserQuery): Promise<AdminUserPage>;
   updateProfile(userId: string, displayName: string): Promise<User>;
   updateStatus(userId: string, status: UserStatus): Promise<User>;
   verifyEmail(userId: string): Promise<User>;
-  changeEmail(userId: string, email: string): Promise<User>;
+  changeEmail(userId: string, email: string, adminCredentialVersion?: number): Promise<User>;
   updatePassword(userId: string, passwordHash: string): Promise<User>;
   addRole(userId: string, role: Role): Promise<User>;
 

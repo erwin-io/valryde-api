@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../src/app.js';
 import type { AppConfig } from '../src/config.js';
-import { tokenHash } from '../src/lib/crypto.js';
+import type { PublicUser } from '../src/domain/identity.js';
+import { randomToken, tokenHash } from '../src/lib/crypto.js';
 import type { GoogleIdentityService } from '../src/services/google-identity-service.js';
 import type {
   AuthNotification,
@@ -84,6 +85,102 @@ describe('authentication and RBAC', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json<{ user: { roles: string[] } }>().user.roles).toContain('ADMIN');
+  });
+
+  async function adminLogin() {
+    const user = await repository.createUser({
+      email: 'profile-admin@example.test', passwordHash: await argon2.hash('Demo!123'),
+      displayName: 'Profile Admin', role: 'COMMUTER', emailVerifiedAt: new Date(),
+    });
+    await repository.addRole(user.id, 'ADMIN');
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login',
+      payload: { email: user.email, password: 'Demo!123' } });
+    expect(login.statusCode).toBe(200);
+    const tokens = login.json<{accessToken: string; refreshToken: string}>();
+    return { user, tokens, headers: { authorization: `Bearer ${tokens.accessToken}` } };
+  }
+
+  async function enableCapturedEmail() {
+    await app.close();
+    app = await buildApp({ config: { ...config, email: {
+      deliveryMode: 'smtp', from: 'fixture@example.test', verificationOrigin: 'https://fixture.example.test/verify',
+      passwordResetOrigin: 'https://fixture.example.test/reset', emailChangeOrigin: 'https://fixture.example.test/confirm',
+      smtp: { host: 'unused.invalid', port: 465, secure: true },
+    } }, repository, notificationService: notifications, googleIdentityService: googleIdentity, logger: false });
+  }
+
+  it('denies Admin email change while delivery is disabled without creating a challenge or sending', async () => {
+    const {user, headers} = await adminLogin();
+    const response = await app.inject({ method: 'POST', url: '/api/auth/me/change-email', headers,
+      payload: { email: 'new@example.test', currentPassword: 'Demo!123' } });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({error: {code: 'EMAIL_DELIVERY_UNAVAILABLE'}});
+    expect(await repository.findActiveChallenge(user.id, 'VERIFY_EMAIL_CHANGE')).toBeNull();
+    expect(notifications.sent).toHaveLength(0);
+  });
+
+  it('requires current Admin password, confirms only the new mailbox and invalidates all old sessions', async () => {
+    await enableCapturedEmail();
+    const {user, tokens, headers} = await adminLogin();
+    const second = await app.inject({method:'POST', url:'/api/auth/login', payload:{email:user.email,password:'Demo!123'}});
+    const other = second.json<{accessToken:string;refreshToken:string}>();
+    const change = (payload:object) => app.inject({method:'POST',url:'/api/auth/me/change-email',headers,payload});
+    expect((await change({email:'new@example.test'})).statusCode).toBe(400);
+    const wrong = await change({email:'new@example.test',currentPassword:'wrong-password'});
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json()).toMatchObject({error:{code:'INVALID_CREDENTIALS'}});
+    expect(notifications.sent).toHaveLength(0);
+    expect(await repository.findActiveChallenge(user.id,'VERIFY_EMAIL_CHANGE')).toBeNull();
+    expect((await change({email:'new@example.test',currentPassword:'Demo!123',client:'COMMUTER_NATIVE'})).statusCode).toBe(403);
+    expect((await change({email:'NEW@example.test',currentPassword:'Demo!123'})).statusCode).toBe(202);
+    expect((await repository.findUserById(user.id))?.email).toBe(user.email);
+    expect((await change({email:'other@example.test',currentPassword:'Demo!123'})).statusCode).toBe(429);
+    expect(notifications.sent).toHaveLength(1);
+    expect(notifications.sent[0]).toMatchObject({type:'VERIFY_EMAIL_CHANGE',email:'new@example.test'});
+    const token = notifications.sent[0]!.token;
+    expect(token).toMatch(/^admin-email-v1\.\d+\.[A-Za-z0-9_-]{43}$/);
+    const confirm = (value:string) => app.inject({method:'POST',url:'/api/auth/confirm-email-change',payload:{token:value}});
+    expect((await confirm(token.replace('admin-email-v1.', 'admin-email-v1.999'))).statusCode).toBe(400);
+    expect((await confirm(token)).statusCode).toBe(200);
+    expect((await confirm(token)).statusCode).toBe(400);
+    for (const old of [tokens,other]) {
+      expect((await app.inject({method:'GET',url:'/api/auth/me',headers:{authorization:`Bearer ${old.accessToken}`}})).statusCode).toBe(401);
+      expect((await app.inject({method:'POST',url:'/api/auth/refresh',payload:{refreshToken:old.refreshToken}})).statusCode).toBe(401);
+    }
+    expect((await app.inject({method:'POST',url:'/api/auth/login',payload:{email:'new@example.test',password:'Demo!123'}})).statusCode).toBe(200);
+  });
+
+  it('rejects legacy unproved Admin tokens and proof following password change without affecting mobile contracts', async () => {
+    await enableCapturedEmail();
+    const {user,headers} = await adminLogin();
+    const legacy = randomToken();
+    await repository.createChallenge({userId:user.id,email:'legacy@example.test',pendingEmail:'legacy@example.test',
+      type:'VERIFY_EMAIL_CHANGE',tokenHash:tokenHash(legacy),expiresAt:new Date(Date.now()+60000)});
+    const confirm = (token:string) => app.inject({method:'POST',url:'/api/auth/confirm-email-change',payload:{token}});
+    expect((await confirm(legacy)).statusCode).toBe(400);
+    expect((await app.inject({method:'POST',url:'/api/auth/me/change-email',headers,
+      payload:{email:'new@example.test',currentPassword:'Demo!123'}})).statusCode).toBe(202);
+    const proof = notifications.sent.at(-1)!.token;
+    expect((await app.inject({method:'POST',url:'/api/auth/me/change-password',headers,
+      payload:{currentPassword:'Demo!123',newPassword:'new-strong-password'}})).statusCode).toBe(204);
+    expect((await confirm(proof)).statusCode).toBe(400);
+    expect((await repository.findUserById(user.id))?.email).toBe(user.email);
+    const mobile = await registeredLogin();
+    expect((await app.inject({method:'POST',url:'/api/auth/me/change-email',headers:{authorization:`Bearer ${mobile.accessToken}`},
+      payload:{email:'mobile-new@example.test'}})).statusCode).toBe(202);
+    expect((await confirm(notifications.sent.at(-1)!.token)).statusCode).toBe(200);
+  });
+
+  it('invalidates an undelivered Admin confirmation and rate-limits repeated password proofs', async () => {
+    await enableCapturedEmail();
+    const {user,headers} = await adminLogin();
+    notifications.fail = true;
+    const change = (currentPassword:string) => app.inject({method:'POST',url:'/api/auth/me/change-email',headers,
+      payload:{email:'new@example.test',currentPassword}});
+    expect((await change('Demo!123')).statusCode).toBe(503);
+    expect(await repository.findActiveChallenge(user.id,'VERIFY_EMAIL_CHANGE')).toBeNull();
+    for (let attempt=0;attempt<4;attempt++) expect((await change('wrong-password')).statusCode).toBe(401);
+    expect((await change('Demo!123')).statusCode).toBe(429);
   });
 
   it('registers, verifies, logs in, and returns the own profile', async () => {
@@ -224,6 +321,42 @@ describe('authentication and RBAC', () => {
     });
     expect(response.statusCode).toBe(403);
     expect(response.json<{ error: { code: string } }>().error.code).toBe('FORBIDDEN');
+    const detail = await app.inject({ method: 'GET', url: '/api/admin/users/00000000-0000-4000-8000-000000000000', headers: { authorization: `Bearer ${tokens.accessToken}` } });
+    expect(detail.statusCode).toBe(403);
+  });
+
+  it('bounds Admin directory reads, combines role/status/search and preserves all roles', async () => {
+    type Page = { users: PublicUser[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } };
+    const admin = await repository.createUser({ email: 'fixture-admin@example.test', passwordHash: 'test-only', displayName: 'Admin', role: 'COMMUTER', emailVerifiedAt: new Date() });
+    const actor = await repository.addRole(admin.id, 'ADMIN');
+    const headers = { authorization: `Bearer ${app.jwt.sign({ sub: actor.id, roles: actor.roles, ver: actor.credentialsVersion, type: 'access' })}` };
+    const dual = await repository.createUser({ email: 'dual@example.test', passwordHash: 'test-only', displayName: 'Dual Rider', role: 'COMMUTER' });
+    await repository.addRole(dual.id, 'DRIVER');
+    await repository.updateStatus(dual.id, 'DISABLED');
+    for (let i = 0; i < 30; i++) await repository.createUser({ email: `fixture-${i}@example.test`, passwordHash: 'test-only', displayName: `Rider ${i}`, role: 'COMMUTER' });
+    const first = await app.inject({ method: 'GET', url: '/api/admin/users', headers });
+    expect(first.statusCode).toBe(200);
+    expect(first.json<Page>().users).toHaveLength(25);
+    expect(first.json<Page>().pagination).toEqual({ page: 1, pageSize: 25, total: 32, totalPages: 2 });
+    const second = await app.inject({ method: 'GET', url: '/api/admin/users?page=2&pageSize=25', headers });
+    expect(second.json<Page>().users).toHaveLength(7);
+    expect(new Set([...first.json<Page>().users, ...second.json<Page>().users].map((u: { id: string }) => u.id)).size).toBe(32);
+    const filtered = await app.inject({ method: 'GET', url: '/api/admin/users?role=COMMUTER&status=DISABLED&q=DUAL', headers });
+    expect(filtered.json<Page>().pagination.total).toBe(1);
+    expect(filtered.json<Page>().users[0]?.roles).toEqual(expect.arrayContaining(['COMMUTER', 'DRIVER']));
+    expect(filtered.json<Page>().users[0]).not.toHaveProperty('passwordHash');
+    const admins = await app.inject({ method: 'GET', url: '/api/admin/users?role=ADMIN', headers });
+    expect(admins.json<Page>().users).toHaveLength(1);
+    const detail = await app.inject({ method: 'GET', url: `/api/admin/users/${dual.id}`, headers });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json<{ user: PublicUser }>().user.id).toBe(dual.id);
+    expect(detail.json<{ user: PublicUser }>().user).not.toHaveProperty('passwordHash');
+    expect((await app.inject({ method: 'GET', url: '/api/admin/users/00000000-0000-4000-8000-000000000000', headers })).statusCode).toBe(404);
+    for (const query of ['page=0', 'page=1000001', 'pageSize=101', 'role=UNKNOWN', 'status=UNKNOWN', 'q=' + 'x'.repeat(255)]) {
+      expect((await app.inject({ method: 'GET', url: '/api/admin/users?' + query, headers })).statusCode).toBe(400);
+    }
+    const noAccess = await app.inject({ method: 'GET', url: `/api/admin/users/${dual.id}` });
+    expect(noAccess.statusCode).toBe(401);
   });
 
   it('lets an Admin disable a user and invalidates that user access token', async () => {

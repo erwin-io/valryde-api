@@ -219,7 +219,20 @@ export class AuthService {
     });
   }
 
-  async requestEmailChange(user: User, newEmail: string, client?: AuthEmailClient): Promise<void> {
+  async requestEmailChange(user: User, newEmail: string, client?: AuthEmailClient, currentPassword?: string): Promise<void> {
+    const admin = user.roles.includes('ADMIN');
+    if (admin) {
+      if (client !== undefined) throw new ApiError(403, 'FORBIDDEN', 'Client is not supported for this account');
+      if (this.config.email.deliveryMode !== 'smtp' || this.notifications instanceof DisabledNotificationService) {
+        throw new ApiError(503, 'EMAIL_DELIVERY_UNAVAILABLE', 'Email delivery is temporarily unavailable');
+      }
+      if (currentPassword === undefined) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Current password is required');
+      }
+      if (user.passwordHash === null || !(await argon2.verify(user.passwordHash, currentPassword).catch(() => false))) {
+        throw new ApiError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect');
+      }
+    }
     this.assertNativeEmailAllowed(client);
     if (client === 'COMMUTER_NATIVE' && !user.roles.includes('COMMUTER')) {
       throw new ApiError(403, 'FORBIDDEN', 'Client is not supported for this account');
@@ -238,6 +251,7 @@ export class AuthService {
       false,
       email,
       client,
+      admin ? user.credentialsVersion : undefined,
     );
     if (!delivered) {
       throw new ApiError(503, 'EMAIL_DELIVERY_UNAVAILABLE', 'Email delivery is temporarily unavailable');
@@ -249,7 +263,14 @@ export class AuthService {
     if (challenge.pendingEmail === null) {
       throw new ApiError(400, 'INVALID_CHALLENGE', 'Email-change challenge is invalid');
     }
-    const user = await this.repository.changeEmail(challenge.userId, challenge.pendingEmail);
+    // The database stores only the hash of the whole token, including this version
+    // marker. A caller cannot add or alter the marker without invalidating its hash.
+    const adminProof = /^admin-email-v1\.(\d+)\.[A-Za-z0-9_-]{43}$/.exec(token);
+    const expectedVersion = adminProof ? Number(adminProof[1]) : undefined;
+    if (expectedVersion !== undefined && !Number.isSafeInteger(expectedVersion)) {
+      throw new ApiError(400, 'INVALID_CHALLENGE', 'Email-change challenge is invalid');
+    }
+    const user = await this.repository.changeEmail(challenge.userId, challenge.pendingEmail, expectedVersion);
     await this.repository.writeAudit({
       actorUserId: user.id,
       action: 'EMAIL_CHANGED',
@@ -304,6 +325,7 @@ export class AuthService {
     suppressDeliveryFailure: boolean,
     pendingEmail: string | null = null,
     client?: AuthEmailClient,
+    adminCredentialVersion?: number,
   ): Promise<boolean> {
     if (respectCooldown) {
       const active = await this.repository.findActiveChallenge(user.id, type);
@@ -311,10 +333,14 @@ export class AuthService {
         active !== null &&
         Date.now() - active.createdAt.getTime() < this.config.authResendCooldownSeconds * 1_000
       ) {
+        if (adminCredentialVersion !== undefined) {
+          throw new ApiError(429, 'RATE_LIMITED', 'Wait before requesting another email change');
+        }
         return true;
       }
     }
-    const token = randomToken();
+    const secret = randomToken();
+    const token = adminCredentialVersion === undefined ? secret : `admin-email-v1.${adminCredentialVersion}.${secret}`;
     const challenge = await this.repository.createChallenge({
       userId: user.id,
       email: user.email,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import pg from 'pg';
+import argon2 from 'argon2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../src/app.js';
@@ -67,6 +68,43 @@ describeDatabase('Fastify API with PostgreSQL', () => {
       await cleanupPool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdUserIds]);
     }
     await cleanupPool.end();
+  });
+
+  it('enforces Admin email proof in PostgreSQL and revokes existing access and refresh sessions', async () => {
+    const email = `admin-email-${randomUUID()}@example.test`;
+    const freshEmail = `admin-new-${randomUUID()}@example.test`;
+    const created = await cleanupPool.query<{id:string}>(
+      'INSERT INTO users(email,password_hash,display_name,email_verified_at) VALUES ($1,$2,$3,now()) RETURNING id',
+      [email,await argon2.hash('Demo!123'),'Admin Email Fixture']);
+    const id = created.rows[0]!.id;
+    createdUserIds.push(id);
+    await cleanupPool.query("INSERT INTO user_roles(user_id,role) VALUES ($1,'ADMIN')",[id]);
+    const capture = new CaptureNotifications();
+    const smtpApp = await buildApp({config:{...config,email:{
+      deliveryMode:'smtp',from:'fixture@example.test',verificationOrigin:'https://fixture.example.test/verify',
+      passwordResetOrigin:'https://fixture.example.test/reset',emailChangeOrigin:'https://fixture.example.test/confirm',
+      smtp:{host:'unused.invalid',port:465,secure:true}
+    }},notificationService:capture,logger:false});
+    try {
+      const login = await smtpApp.inject({method:'POST',url:'/api/auth/login',payload:{email,password:'Demo!123'}});
+      expect(login.statusCode).toBe(200);
+      const tokens = login.json<{accessToken:string;refreshToken:string}>();
+      const headers = {authorization:`Bearer ${tokens.accessToken}`};
+      const change = (currentPassword:string) => smtpApp.inject({method:'POST',url:'/api/auth/me/change-email',headers,
+        payload:{email:freshEmail,currentPassword}});
+      expect((await app.inject({method:'POST',url:'/api/auth/me/change-email',headers,payload:{email:freshEmail,currentPassword:'Demo!123'}})).statusCode).toBe(503);
+      expect((await change('wrong-password')).statusCode).toBe(401);
+      const count = await cleanupPool.query<{count:string}>("SELECT count(*)::text AS count FROM auth_challenges WHERE user_id=$1",[id]);
+      expect(count.rows[0]?.count).toBe('0');
+      expect((await change('Demo!123')).statusCode).toBe(202);
+      const token = capture.sent.at(-1)!.token;
+      const confirm = () => smtpApp.inject({method:'POST',url:'/api/auth/confirm-email-change',payload:{token}});
+      expect((await confirm()).statusCode).toBe(200);
+      expect((await confirm()).statusCode).toBe(400);
+      expect((await smtpApp.inject({method:'GET',url:'/api/auth/me',headers})).statusCode).toBe(401);
+      expect((await smtpApp.inject({method:'POST',url:'/api/auth/refresh',payload:{refreshToken:tokens.refreshToken}})).statusCode).toBe(401);
+      expect((await smtpApp.inject({method:'POST',url:'/api/auth/login',payload:{email:freshEmail,password:'Demo!123'}})).statusCode).toBe(200);
+    } finally {await smtpApp.close();}
   });
 
   it('runs registration, verification, login, profile, and RBAC through dbo', async () => {

@@ -316,14 +316,15 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
   fastify.post(
     '/me/change-email',
     {
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
       preHandler: (request, reply) => fastify.authenticate(request, reply),
       schema: {
         tags: [OpenApiTags.accounts],
         operationId: 'requestCurrentUserEmailChange',
         summary: 'Request an email-address change',
-        description: 'Authenticated endpoint that sends verification for a new email address before applying it.',
+        description: 'Authenticated endpoint that sends verification for a new email address before applying it. ADMIN requires currentPassword and configured email delivery; other roles retain their existing contract.',
         security: [{ bearerAuth: [] }],
-        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema }, { additionalProperties: false }),
+        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema, currentPassword: Type.Optional(LoginPasswordSchema) }, { additionalProperties: false }),
         response: { 202: MessageSchema, ...errorResponses, 503: ErrorSchema },
       },
     },
@@ -332,6 +333,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         requireCurrentUser(request.currentUser),
         request.body.email,
         request.body.client,
+        request.body.currentPassword,
       );
       return reply.code(202).send({ message: 'Verify the new email address to complete the change.' });
     },

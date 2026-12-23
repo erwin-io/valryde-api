@@ -3,6 +3,8 @@ import type pg from 'pg';
 import type { AuditEntry, AuthChallenge, ChallengeType, Role, User, UserStatus } from '../domain/identity.js';
 import { ApiError } from '../lib/api-error.js';
 import type {
+  AdminUserPage,
+  AdminUserQuery,
   CreateChallengeInput,
   CreateRefreshSessionInput,
   CreateUserInput,
@@ -125,9 +127,42 @@ export class PgIdentityRepository implements IdentityRepository {
     return result.rows[0] === undefined ? null : mapUser(result.rows[0]);
   }
 
-  async listUsers(): Promise<User[]> {
-    const result = await this.pool.query<UserRow>(`${userSelect} GROUP BY u.id ORDER BY u.created_at DESC`);
-    return result.rows.map(mapUser);
+  async listUsers(query: AdminUserQuery): Promise<AdminUserPage> {
+    const params: unknown[] = [];
+    const predicates: string[] = [];
+    const bind = (value: unknown): string => { params.push(value); return `$${params.length}`; };
+    if (query.role) {
+      const role = bind(query.role);
+      predicates.push(`EXISTS (SELECT 1 FROM user_roles member WHERE member.user_id = u.id AND member.role = ${role})`);
+    }
+    if (query.status) predicates.push(`u.status = ${bind(query.status)}`);
+    const q = query.q?.trim();
+    if (q) {
+      const search = bind(q);
+      // Literal, case-insensitive substring; '%' and '_' are not interpreted as wildcards.
+      predicates.push(`(strpos(lower(u.display_name), lower(${search})) > 0 OR strpos(lower(u.email::text), lower(${search})) > 0)`);
+    }
+    const where = predicates.length ? `WHERE ${predicates.join(' AND ')}` : '';
+    const client = await this.pool.connect();
+    try {
+      // The exact total and the bounded page must agree on one database snapshot.
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const count = await client.query<{ total: string }>(`SELECT count(*)::text AS total FROM users u ${where}`, params);
+      const total = Number(count.rows[0]?.total ?? 0);
+      const limit = bind(query.pageSize);
+      const offset = bind((query.page - 1) * query.pageSize);
+      // Page users first; only then aggregate all their roles (including roles outside the filter).
+      const result = await client.query<UserRow>(`${userSelect}
+        WHERE u.id IN (SELECT u.id FROM users u ${where} ORDER BY u.created_at DESC, u.id DESC LIMIT ${limit} OFFSET ${offset})
+        GROUP BY u.id ORDER BY u.created_at DESC, u.id DESC`, params);
+      await client.query('COMMIT');
+      return { users: result.rows.map(mapUser), pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) } };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async updateProfile(userId: string, displayName: string): Promise<User> {
@@ -157,13 +192,17 @@ export class PgIdentityRepository implements IdentityRepository {
     return this.requireUser(userId);
   }
 
-  async changeEmail(userId: string, email: string): Promise<User> {
+  async changeEmail(userId: string, email: string, adminCredentialVersion?: number): Promise<User> {
     try {
-      await this.requireUpdate(
+      const result = await this.pool.query(
         `UPDATE users SET email = $2, email_verified_at = now(),
-         credentials_version = credentials_version + 1, updated_at = now() WHERE id = $1`,
-        [userId, email],
+         credentials_version = credentials_version + 1, updated_at = now() WHERE id = $1
+          AND (CASE WHEN EXISTS (SELECT 1 FROM user_roles WHERE user_id = $1 AND role = 'ADMIN')
+            THEN $3::integer IS NOT NULL AND credentials_version = $3 AND status = 'ACTIVE' AND email_verified_at IS NOT NULL
+            ELSE $3::integer IS NULL END)`,
+        [userId, email, adminCredentialVersion ?? null],
       );
+      if (result.rowCount !== 1) throw new ApiError(400, 'INVALID_CHALLENGE', 'Email-change challenge is invalid');
     } catch (error) {
       if (isUniqueViolation(error)) throw new ApiError(409, 'CONFLICT', 'Email is already in use');
       throw error;

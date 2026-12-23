@@ -11,6 +11,8 @@ import type {
 } from '../../src/domain/identity.js';
 import { ApiError } from '../../src/lib/api-error.js';
 import type {
+  AdminUserPage,
+  AdminUserQuery,
   CreateChallengeInput,
   CreateRefreshSessionInput,
   CreateUserInput,
@@ -72,8 +74,17 @@ export class MemoryIdentityRepository implements IdentityRepository {
     return user === undefined ? null : cloneUser(user);
   }
 
-  async listUsers(): Promise<User[]> {
-    return [...this.users.values()].map(cloneUser);
+  async listUsers(query: AdminUserQuery): Promise<AdminUserPage> {
+    const q = query.q?.trim().toLowerCase();
+    const matched = [...this.users.values()]
+      .filter(user => (!query.role || user.roles.includes(query.role)) && (!query.status || user.status === query.status) &&
+        (!q || user.displayName.toLowerCase().includes(q) || user.email.toLowerCase().includes(q)))
+      .sort((a, b) => b.createdAt.valueOf() - a.createdAt.valueOf() || b.id.localeCompare(a.id));
+    const total = matched.length;
+    const offset = (query.page - 1) * query.pageSize;
+    return { users: matched.slice(offset, offset + query.pageSize).map(cloneUser), pagination: {
+      page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize),
+    } };
   }
 
   async updateProfile(userId: string, displayName: string): Promise<User> {
@@ -99,9 +110,14 @@ export class MemoryIdentityRepository implements IdentityRepository {
     return cloneUser(user);
   }
 
-  async changeEmail(userId: string, email: string): Promise<User> {
+  async changeEmail(userId: string, email: string, adminCredentialVersion?: number): Promise<User> {
     if (await this.findUserByEmail(email)) throw new ApiError(409, 'CONFLICT', 'Email is already in use');
     const user = this.requireUser(userId);
+    if (user.roles.includes('ADMIN')
+      ? (adminCredentialVersion === undefined || user.credentialsVersion !== adminCredentialVersion || user.status !== 'ACTIVE' || user.emailVerifiedAt === null)
+      : adminCredentialVersion !== undefined) {
+      throw new ApiError(400, 'INVALID_CHALLENGE', 'Email-change challenge is invalid');
+    }
     user.email = email.toLowerCase();
     user.emailVerifiedAt = new Date();
     user.credentialsVersion += 1;
