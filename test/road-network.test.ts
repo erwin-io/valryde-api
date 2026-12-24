@@ -1,0 +1,114 @@
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { CloudinaryRoadNetworkService, loadRoadNetworkPackage, roadNetworkConfig } from '../src/services/road-network-service.js';
+import { MemoryIdentityRepository } from './support/memory-identity-repository.js';
+
+const config = { cloudName: 'mock-cloud', apiKey: '123', apiSecret: 'mock-secret' };
+const data = gzipSync(Buffer.from('{"fixture":true}'));
+const prepared = { region: 'cebu' as const, sha256: createHash('sha256').update(data).digest('hex'), sourceDate: '2026-12-23', bytes: data.length };
+const packageLoader = async () => ({ metadata: prepared, data });
+const id = 'valryde/road-network/cebu-current.bin';
+const resource = (sha256 = prepared.sha256, version = 123) => ({ public_id: id, resource_type: 'raw', type: 'upload', version,
+  bytes: data.length, secure_url: `https://res.cloudinary.com/mock-cloud/raw/upload/v${version}/${id}`,
+  context: { custom: { sha256, region: 'cebu', sourceDate: prepared.sourceDate } } });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const mock = (respond: (url: string, init?: RequestInit) => Response) => (async (url: string, init?: RequestInit) => respond(url, init)) as typeof fetch;
+
+describe('road network shared snapshot', () => {
+  it('does not call the provider when configuration is incomplete', async () => {
+    expect(roadNetworkConfig({ CLOUDINARY_CLOUD_NAME: 'test' })).toBeUndefined();
+    const service = new CloudinaryRoadNetworkService(undefined, mock(() => { throw Error('not allowed'); }), packageLoader);
+    expect(await service.status()).toMatchObject({ available: false, active: null, prepared });
+    await expect(service.import()).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+  });
+  it('validates manifest chunks and rejects traversal, altered bytes, and absent manifests', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'road-network-'));
+    try {
+      expect(await loadRoadNetworkPackage(root)).toBeNull();
+      await writeFile(join(root, 'one.b64'), data.subarray(0, 3).toString('base64'));
+      await writeFile(join(root, 'two.b64'), data.subarray(3).toString('base64'));
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...prepared, chunks: ['one.b64', 'two.b64'] }));
+      expect(await loadRoadNetworkPackage(root)).toEqual({ metadata: prepared, data });
+      await writeFile(join(root, 'two.b64'), Buffer.from('wrong').toString('base64'));
+      await expect(loadRoadNetworkPackage(root)).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...prepared, chunks: ['../escape.b64'] }));
+      await expect(loadRoadNetworkPackage(root)).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('reports a valid empty storage then uploads signed data and verifies version through Admin API; same SHA is idempotent', async () => {
+    let stored = false; let uploads = 0;
+    const service = new CloudinaryRoadNetworkService(config, mock((url, init) => {
+      expect(url.startsWith('https://api.cloudinary.com/v1_1/mock-cloud/')).toBe(true);
+      if (init?.method === 'POST') {
+        uploads++;
+        const body = init.body as FormData;
+        expect(body.get('public_id')).toBe(id);
+        expect(body.get('overwrite')).toBe('true');
+        expect(body.get('signature')).toMatch(/^[a-f0-9]{64}$/);
+        expect(body.get('file')).toBeInstanceOf(Blob);
+        expect([...body.values()]).not.toContain(config.apiSecret);
+        stored = true; return json(resource());
+      }
+      expect((init?.headers as Record<string,string>).Authorization).toMatch(/^Basic /);
+      return stored ? json(resource()) : json({}, 404);
+    }), packageLoader);
+    expect(await service.status()).toMatchObject({ available: true, active: null, prepared });
+    expect(await service.import()).toMatchObject({ available: true, active: { ...prepared, version: '123' }, prepared });
+    await service.import(); expect(uploads).toBe(1);
+  });
+  it('does not overwrite when prior version is unknown, nor delete when provider upload rejects', async () => {
+    let bad = true; const methods: string[] = [];
+    const old = resource('1'.repeat(64), 100);
+    const service = new CloudinaryRoadNetworkService(config, mock((_url, init) => {
+      methods.push(init?.method ?? 'GET');
+      if (bad) return json({ error: 'mock-secret' }, 500);
+      return init?.method === 'POST' ? json({ error: 'mock-secret' }, 400) : json(old);
+    }), packageLoader);
+    await expect(service.import()).rejects.toMatchObject({ message: 'Road network data is unavailable' });
+    expect(methods).toEqual(['GET']);
+    bad = false;
+    await expect(service.import()).rejects.toMatchObject({ message: 'Road network data is unavailable' });
+    expect(await service.status()).toMatchObject({ active: { version: '100', sha256: '1'.repeat(64) } });
+    expect(methods).toEqual(['GET', 'GET', 'POST', 'GET']);
+  });
+  it('rejects unexpected CDN host and mismatched upload version', async () => {
+    const service = new CloudinaryRoadNetworkService(config, mock(() => json({ ...resource(), secure_url: 'https://example.com/file' })), packageLoader);
+    await expect(service.status()).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+    let calls = 0;
+    const mismatch = new CloudinaryRoadNetworkService(config, mock(() => ++calls === 1 ? json({}, 404) : calls === 2 ? json(resource()) : json(resource(prepared.sha256, 124))), packageLoader);
+    await expect(mismatch.import()).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+  });
+  it('enforces admin authorization, fixed region and per-admin POST bound in Fastify', async () => {
+    let imports = 0;
+    const repository = new MemoryIdentityRepository();
+    const app = await buildApp({config: loadConfig({ JWT_SECRET: 'road-network-test-secret-long-enough', DATABASE_URL: 'postgres://unused', NODE_ENV: 'test' }), repository, logger: false,
+      roadNetworkService: { status: async () => ({ available: true, active: null, prepared, attribution: 'test' }), import: async () => { imports++; return { available: true, active: null, prepared, attribution: 'test' }; } } });
+    try {
+      const make = async (role: 'ADMIN' | 'COMMUTER', email: string) => {
+        let user = await repository.createUser({ email, role: 'COMMUTER', passwordHash: 'unused', displayName: role, emailVerifiedAt: new Date() });
+        if (role === 'ADMIN') user = await repository.addRole(user.id, role);
+        return { authorization: `Bearer ${app.jwt.sign({ sub: user.id, roles: user.roles, ver: user.credentialsVersion, type: 'access' })}` };
+      };
+      const admin = await make('ADMIN', 'admin@example.com'); const commuter = await make('COMMUTER', 'commuter@example.com');
+      const second = await make('ADMIN', 'other@example.com');
+      const url = '/api/admin/road-network';
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      expect((await app.inject({ url, headers: commuter })).statusCode).toBe(403);
+      expect((await app.inject({ url, headers: admin })).statusCode).toBe(200);
+      const post = (headers: Record<string,string>, region = 'cebu') => app.inject({ url: `${url}/import`, method: 'POST', headers, payload: { region } });
+      expect((await post(commuter)).statusCode).toBe(403);
+      expect((await post(admin, 'wrong')).statusCode).toBe(400);
+      expect((await post(admin)).statusCode).toBe(200);
+      expect((await post(admin)).statusCode).toBe(200);
+      expect((await post(admin)).statusCode).toBe(429);
+      expect((await post(second)).statusCode).toBe(200);
+      expect(imports).toBe(3);
+    } finally { await app.close(); }
+  });
+});

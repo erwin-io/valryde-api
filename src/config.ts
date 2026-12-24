@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { roadNetworkConfig, type CloudinaryConfig } from './services/road-network-service.js';
 import { trackingGatewayReadConfig, type TrackingGatewayReadConfig } from './tracking/gateway-live-reader.js';
 
 export type Environment = 'development' | 'test' | 'production';
@@ -28,6 +29,7 @@ export interface AppConfig {
   /** Absent means place search is disabled. */
   geocoder?: GeocoderConfig;
   trackingGatewayRead?: TrackingGatewayReadConfig | undefined;
+  cloudinary?: CloudinaryConfig | undefined;
 }
 
 export type GeocoderConfig = { provider: 'disabled' } | { provider: 'photon'; photonBaseUrl: string };
@@ -142,6 +144,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     email,
     geocoder: geocoderConfig(source, environment(source.NODE_ENV)),
     trackingGatewayRead: trackingGatewayReadConfig(source, environment(source.NODE_ENV)),
+    cloudinary: roadNetworkConfig(source),
   };
 }
 

@@ -22,6 +22,8 @@ import { OpenApiTags, openApiTagDefinitions } from './openapi.js';
 import { authorizationPlugin } from './plugins/authorization.js';
 import type { IdentityRepository } from './repositories/identity-repository.js';
 import { PgIdentityRepository } from './repositories/pg-identity-repository.js';
+import { adminRoadNetworkRoutes } from './routes/admin-road-network-routes.js';
+import { CloudinaryRoadNetworkService, type RoadNetworkService } from './services/road-network-service.js';
 import { adminUserRoutes } from './routes/admin-user-routes.js';
 import { adminComponentHealthRoutes } from './routes/admin-component-health-routes.js';
 import { adminGeofenceRoutes } from './routes/admin-geofence-routes.js';
@@ -61,6 +63,7 @@ export interface BuildAppOptions {
   notificationService?: NotificationService;
   googleIdentityService?: GoogleIdentityService;
   geocoderService?: GeocoderService;
+  roadNetworkService?: RoadNetworkService;
   logger?: boolean;
   /** Inject only after adaptive reader/writer parity; default SQL remains authoritative. */
   readLiveTracking?: ReadPrivateLive;
@@ -272,6 +275,7 @@ export async function buildApp(options: BuildAppOptions) {
   });
 
   await app.register(authRoutes, { prefix: '/api/auth', authService, repository });
+  await app.register(adminRoadNetworkRoutes, { prefix: '/api/admin/road-network', service: options.roadNetworkService ?? new CloudinaryRoadNetworkService(options.config.cloudinary) });
   await app.register(adminUserRoutes, { prefix: '/api/admin/users', repository });
   await app.register(adminOperatorRoutes, { prefix: '/api/admin/operators', repository, authService });
   await app.register(placeRoutes, {
