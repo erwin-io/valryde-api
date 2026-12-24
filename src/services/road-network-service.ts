@@ -17,6 +17,25 @@ export interface RoadNetworkService { status(): Promise<RoadNetworkStatus>; impo
 function unavailable(): ApiError {
   return new ApiError(503, 'ROAD_NETWORK_UNAVAILABLE', 'Road network data is unavailable');
 }
+type ProviderStage = 'read' | 'upload' | 'verify';
+function providerFailure(stage: ProviderStage, reason: string, status?: number): ApiError {
+  // Never log provider payloads: they can contain signed parameters, IDs or credentials.
+  console.warn(JSON.stringify({ event: 'road_network_provider_failure', stage, reason, ...(status === undefined ? {} : { status }) }));
+  return unavailable();
+}
+function providerReason(value: unknown, status: number): string {
+  const message = record(record(value)?.error)?.message;
+  const text = typeof message === 'string' ? message.toLowerCase() : '';
+  if (/signature|api key|api secret|credential|authentication/.test(text) || status === 401) return 'authentication';
+  if (/maximum|file size|too large|size limit|quota|storage limit/.test(text) || status === 413) return 'size_or_quota';
+  if (/permission|not allowed|forbidden|access denied|disabled/.test(text) || status === 403) return 'permission_or_policy';
+  if (/preset/.test(text)) return 'upload_preset';
+  if (/context|metadata/.test(text)) return 'metadata';
+  if (/public.id|folder/.test(text)) return 'asset_identity';
+  if (/format|extension|file type/.test(text)) return 'file_format';
+  if (status === 429) return 'rate_limit';
+  return 'provider_rejected';
+}
 export function roadNetworkConfig(source: NodeJS.ProcessEnv): CloudinaryConfig | undefined {
   const cloudName = source.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = source.CLOUDINARY_API_KEY?.trim();
@@ -92,48 +111,47 @@ export class CloudinaryRoadNetworkService implements RoadNetworkService {
     }
     const params = {
       context: `region=cebu|sha256=${prepared.metadata.sha256}|sourceDate=${prepared.metadata.sourceDate}`,
-      invalidate: 'true', overwrite: 'true', public_id: publicId, timestamp: String(Math.floor(Date.now() / 1000)),
+      invalidate: 'true', overwrite: 'true', public_id: publicId,
     };
-    const signing = Object.entries(params).sort(([a], [b]) => a.localeCompare(b)).map(([k,v]) => `${k}=${v}`).join('&');
-    const signature = createHash('sha256').update(signing + config.apiSecret).digest('hex');
     const form = new FormData();
     for (const [key, value] of Object.entries(params)) form.set(key, value);
-    form.set('api_key', config.apiKey);
-    form.set('signature', signature);
     form.set('file', new Blob([Uint8Array.from(prepared.data)], { type: 'application/octet-stream' }), 'cebu-current.bin');
-    const uploaded = await this.call(`${this.base(config)}/raw/upload`, { method: 'POST', body: form }, 60_000);
-    const result = record(await this.json(uploaded));
-    const version = this.deliveryVersion(config, result);
-    if (result?.bytes !== prepared.metadata.bytes) throw unavailable();
-    const active = await this.readActive(config);
-    if (!active || active.version !== version || active.sha256 !== prepared.metadata.sha256 || active.bytes !== prepared.metadata.bytes || active.sourceDate !== prepared.metadata.sourceDate) throw unavailable();
+    const uploaded = await this.call(`${this.base(config)}/raw/upload`, { method: 'POST', headers: this.auth(config), body: form }, 60_000, 'upload');
+    const result = record(await this.json(uploaded, 'upload'));
+    const version = this.deliveryVersion(config, result, 'upload');
+    if (result?.bytes !== prepared.metadata.bytes) throw providerFailure('verify', 'byte_count_mismatch');
+    const active = await this.readActive(config, 'verify');
+    if (!active || active.version !== version || active.sha256 !== prepared.metadata.sha256 || active.bytes !== prepared.metadata.bytes || active.sourceDate !== prepared.metadata.sourceDate) throw providerFailure('verify', 'active_version_mismatch');
     return { available: true, active, prepared: prepared.metadata, attribution };
   }
   private base(config: CloudinaryConfig) { return `https://api.cloudinary.com/v1_1/${config.cloudName}`; }
-  private async call(url: string, init: RequestInit, timeout: number): Promise<Response> {
-    try { return await this.request(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeout) }); } catch { throw unavailable(); }
+  private auth(config: CloudinaryConfig) { return { Authorization: `Basic ${Buffer.from(`${config.apiKey}:${config.apiSecret}`).toString('base64')}` }; }
+  private async call(url: string, init: RequestInit, timeout: number, stage: ProviderStage): Promise<Response> {
+    try { return await this.request(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeout) }); } catch { throw providerFailure(stage, 'transport_error'); }
   }
-  private async json(response: Response): Promise<unknown> {
-    if (!response.ok) throw unavailable();
-    try { return await response.json(); } catch { throw unavailable(); }
+  private async json(response: Response, stage: ProviderStage): Promise<unknown> {
+    let value: unknown;
+    try { value = await response.json(); } catch { throw providerFailure(stage, 'non_json_response', response.status); }
+    if (!response.ok) throw providerFailure(stage, providerReason(value, response.status), response.status);
+    return value;
   }
-  private deliveryVersion(config: CloudinaryConfig, value: Record<string, unknown> | undefined): string {
+  private deliveryVersion(config: CloudinaryConfig, value: Record<string, unknown> | undefined, stage: ProviderStage): string {
     const version = value?.version;
     if (value?.public_id !== publicId || value.resource_type !== 'raw' || value.type !== 'upload'
       || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1
-      || value.secure_url !== `https://res.cloudinary.com/${config.cloudName}/raw/upload/v${version}/${publicId}`) throw unavailable();
+      || value.secure_url !== `https://res.cloudinary.com/${config.cloudName}/raw/upload/v${version}/${publicId}`) throw providerFailure(stage, 'asset_identity_mismatch');
     return String(version);
   }
-  private async readActive(config: CloudinaryConfig): Promise<ActiveRoadNetwork | null> {
+  private async readActive(config: CloudinaryConfig, stage: ProviderStage = 'read'): Promise<ActiveRoadNetwork | null> {
     const response = await this.call(`${this.base(config)}/resources/raw/upload/${encodeURIComponent(publicId)}?context=true`, {
-      headers: { Authorization: `Basic ${Buffer.from(`${config.apiKey}:${config.apiSecret}`).toString('base64')}` },
-    }, 10_000);
+      headers: this.auth(config),
+    }, 10_000, stage);
     if (response.status === 404) return null;
-    const value = record(await this.json(response));
-    const version = this.deliveryVersion(config, value);
+    const value = record(await this.json(response, stage));
+    const version = this.deliveryVersion(config, value, stage);
     const context = record(record(value?.context)?.custom);
     const info = metadata({ ...context, bytes: value?.bytes });
-    if (!info) throw unavailable();
+    if (!info) throw providerFailure(stage, 'missing_or_invalid_context');
     return { ...info, version, url: String(value?.secure_url) };
   }
 }

@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { CloudinaryRoadNetworkService, loadRoadNetworkPackage, roadNetworkConfig } from '../src/services/road-network-service.js';
@@ -41,7 +41,7 @@ describe('road network shared snapshot', () => {
       await expect(loadRoadNetworkPackage(root)).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
-  it('reports a valid empty storage then uploads signed data and verifies version through Admin API; same SHA is idempotent', async () => {
+  it('reports a valid empty storage then uploads authenticated data and verifies version through Admin API; same SHA is idempotent', async () => {
     let stored = false; let uploads = 0;
     const service = new CloudinaryRoadNetworkService(config, mock((url, init) => {
       expect(url.startsWith('https://api.cloudinary.com/v1_1/mock-cloud/')).toBe(true);
@@ -50,7 +50,9 @@ describe('road network shared snapshot', () => {
         const body = init.body as FormData;
         expect(body.get('public_id')).toBe(id);
         expect(body.get('overwrite')).toBe('true');
-        expect(body.get('signature')).toMatch(/^[a-f0-9]{64}$/);
+        expect((init.headers as Record<string,string>).Authorization).toBe(`Basic ${Buffer.from('123:mock-secret').toString('base64')}`);
+        expect(body.get('signature')).toBeNull();
+        expect(body.get('api_key')).toBeNull();
         expect(body.get('file')).toBeInstanceOf(Blob);
         expect([...body.values()]).not.toContain(config.apiSecret);
         stored = true; return json(resource());
@@ -76,6 +78,16 @@ describe('road network shared snapshot', () => {
     await expect(service.import()).rejects.toMatchObject({ message: 'Road network data is unavailable' });
     expect(await service.status()).toMatchObject({ active: { version: '100', sha256: '1'.repeat(64) } });
     expect(methods).toEqual(['GET', 'GET', 'POST', 'GET']);
+  });
+  it('logs only a safe provider failure category without exposing response secrets', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const service = new CloudinaryRoadNetworkService(config, mock((_url, init) => init?.method === 'POST'
+        ? json({ error: { message: 'Invalid signature mock-secret' } }, 401) : json({}, 404)), packageLoader);
+      await expect(service.import()).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
+      expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'road_network_provider_failure', stage: 'upload', reason: 'authentication', status: 401 }));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('mock-secret');
+    } finally { warn.mockRestore(); }
   });
   it('rejects unexpected CDN host and mismatched upload version', async () => {
     const service = new CloudinaryRoadNetworkService(config, mock(() => json({ ...resource(), secure_url: 'https://example.com/file' })), packageLoader);
