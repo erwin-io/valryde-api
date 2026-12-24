@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ApiError } from '../lib/api-error.js';
 import { preparedManifest, preparedChunks } from '../road-data/cebu/index.js';
 
-const publicId = 'valryde/road-network/cebu-current.bin';
+const publicId = 'valryde/road-network/cebu-current.json';
 const maxBytes = 10_000_000;
 const attribution = '© OpenStreetMap contributors (ODbL): https://www.openstreetmap.org/copyright';
 export interface CloudinaryConfig { cloudName: string; apiKey: string; apiSecret: string }
@@ -28,11 +28,11 @@ function providerReason(value: unknown, status: number): string {
   const text = typeof message === 'string' ? message.toLowerCase() : '';
   if (/signature|api key|api secret|credential|authentication/.test(text) || status === 401) return 'authentication';
   if (/maximum|file size|too large|size limit|quota|storage limit/.test(text) || status === 413) return 'size_or_quota';
+  if (/format|extension|file type|filename/.test(text)) return 'file_format';
   if (/permission|not allowed|forbidden|access denied|disabled/.test(text) || status === 403) return 'permission_or_policy';
   if (/preset/.test(text)) return 'upload_preset';
   if (/context|metadata/.test(text)) return 'metadata';
   if (/public.id|folder/.test(text)) return 'asset_identity';
-  if (/format|extension|file type/.test(text)) return 'file_format';
   if (status === 429) return 'rate_limit';
   return 'provider_rejected';
 }
@@ -81,12 +81,19 @@ export async function loadRoadNetworkPackage(directory?: string): Promise<Packag
   } catch { throw unavailable(); }
 }
 
+// Cloudinary blocks .bin files by default. Use an actual JSON envelope, not a renamed binary.
+export function encodeRoadNetworkAsset(source: Package): Package {
+  const data = Buffer.from(JSON.stringify({ format: 'valryde-road-package-v1', encoding: 'gzip-base64', data: source.data.toString('base64') }), 'utf8');
+  if (data.length > maxBytes) throw unavailable();
+  return { data, metadata: { ...source.metadata, bytes: data.length, sha256: digest(data) } };
+}
+
 export class CloudinaryRoadNetworkService implements RoadNetworkService {
   private packagePromise?: Promise<Package | null>;
   private currentImport: Promise<RoadNetworkStatus> | undefined;
   constructor(private readonly config?: CloudinaryConfig, private readonly request: typeof fetch = fetch,
     private readonly loader: () => Promise<Package | null> = loadRoadNetworkPackage) {}
-  private package() { return this.packagePromise ??= this.loader(); }
+  private package() { return this.packagePromise ??= this.loader().then(source => source ? encodeRoadNetworkAsset(source) : null); }
   async status(): Promise<RoadNetworkStatus> {
     const prepared = (await this.package())?.metadata ?? null;
     if (!this.config) return { available: false, active: null, prepared, attribution };
@@ -115,7 +122,7 @@ export class CloudinaryRoadNetworkService implements RoadNetworkService {
     };
     const form = new FormData();
     for (const [key, value] of Object.entries(params)) form.set(key, value);
-    form.set('file', new Blob([Uint8Array.from(prepared.data)], { type: 'application/octet-stream' }), 'cebu-current.bin');
+    form.set('file', new Blob([Uint8Array.from(prepared.data)], { type: 'application/json' }), 'cebu-current.json');
     const uploaded = await this.call(`${this.base(config)}/raw/upload`, { method: 'POST', headers: this.auth(config), body: form }, 60_000, 'upload');
     const result = record(await this.json(uploaded, 'upload'));
     const version = this.deliveryVersion(config, result, 'upload');

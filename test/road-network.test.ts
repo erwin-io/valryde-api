@@ -6,21 +6,34 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { CloudinaryRoadNetworkService, loadRoadNetworkPackage, roadNetworkConfig } from '../src/services/road-network-service.js';
+import { CloudinaryRoadNetworkService, encodeRoadNetworkAsset, loadRoadNetworkPackage, roadNetworkConfig } from '../src/services/road-network-service.js';
 import { MemoryIdentityRepository } from './support/memory-identity-repository.js';
 
 const config = { cloudName: 'mock-cloud', apiKey: '123', apiSecret: 'mock-secret' };
 const data = gzipSync(Buffer.from('{"fixture":true}'));
-const prepared = { region: 'cebu' as const, sha256: createHash('sha256').update(data).digest('hex'), sourceDate: '2026-12-23', bytes: data.length };
-const packageLoader = async () => ({ metadata: prepared, data });
-const id = 'valryde/road-network/cebu-current.bin';
+const sourceMetadata = { region: 'cebu' as const, sha256: createHash('sha256').update(data).digest('hex'), sourceDate: '2026-12-23', bytes: data.length };
+const source = { metadata: sourceMetadata, data };
+const packageLoader = async () => source;
+const asset = encodeRoadNetworkAsset(source);
+const prepared = asset.metadata;
+const id = 'valryde/road-network/cebu-current.json';
 const resource = (sha256 = prepared.sha256, version = 123) => ({ public_id: id, resource_type: 'raw', type: 'upload', version,
-  bytes: data.length, secure_url: `https://res.cloudinary.com/mock-cloud/raw/upload/v${version}/${id}`,
+  bytes: asset.data.length, secure_url: `https://res.cloudinary.com/mock-cloud/raw/upload/v${version}/${id}`,
   context: { custom: { sha256, region: 'cebu', sourceDate: prepared.sourceDate } } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const mock = (respond: (url: string, init?: RequestInit) => Response) => (async (url: string, init?: RequestInit) => respond(url, init)) as typeof fetch;
 
 describe('road network shared snapshot', () => {
+  it('stores a genuine JSON envelope and preserves the exact gzip bytes', async () => {
+    const envelope = JSON.parse(asset.data.toString('utf8')) as { format: string; encoding: string; data: string };
+    expect(envelope).toMatchObject({ format: 'valryde-road-package-v1', encoding: 'gzip-base64' });
+    expect(Buffer.from(envelope.data, 'base64')).toEqual(data);
+    const real = await loadRoadNetworkPackage();
+    expect(real).not.toBeNull();
+    const packaged = encodeRoadNetworkAsset(real!);
+    expect(packaged.data.length).toBeLessThanOrEqual(10_000_000);
+    expect(packaged.metadata.sha256).toBe(createHash('sha256').update(packaged.data).digest('hex'));
+  });
   it('does not call the provider when configuration is incomplete', async () => {
     expect(roadNetworkConfig({ CLOUDINARY_CLOUD_NAME: 'test' })).toBeUndefined();
     const service = new CloudinaryRoadNetworkService(undefined, mock(() => { throw Error('not allowed'); }), packageLoader);
@@ -33,11 +46,11 @@ describe('road network shared snapshot', () => {
       expect(await loadRoadNetworkPackage(root)).toBeNull();
       await writeFile(join(root, 'one.b64'), data.subarray(0, 3).toString('base64'));
       await writeFile(join(root, 'two.b64'), data.subarray(3).toString('base64'));
-      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...prepared, chunks: ['one.b64', 'two.b64'] }));
-      expect(await loadRoadNetworkPackage(root)).toEqual({ metadata: prepared, data });
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...sourceMetadata, chunks: ['one.b64', 'two.b64'] }));
+      expect(await loadRoadNetworkPackage(root)).toEqual({ metadata: sourceMetadata, data });
       await writeFile(join(root, 'two.b64'), Buffer.from('wrong').toString('base64'));
       await expect(loadRoadNetworkPackage(root)).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
-      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...prepared, chunks: ['../escape.b64'] }));
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ ...sourceMetadata, chunks: ['../escape.b64'] }));
       await expect(loadRoadNetworkPackage(root)).rejects.toMatchObject({ code: 'ROAD_NETWORK_UNAVAILABLE' });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
@@ -54,6 +67,8 @@ describe('road network shared snapshot', () => {
         expect(body.get('signature')).toBeNull();
         expect(body.get('api_key')).toBeNull();
         expect(body.get('file')).toBeInstanceOf(Blob);
+        expect((body.get('file') as Blob).type).toBe('application/json');
+        expect((body.get('file') as Blob).size).toBe(asset.data.length);
         expect([...body.values()]).not.toContain(config.apiSecret);
         stored = true; return json(resource());
       }
