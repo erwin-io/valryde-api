@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError } from '../lib/api-error.js';
+import { preparedManifest, preparedChunks } from '../road-data/cebu/index.js';
 
 const publicId = 'valryde/road-network/cebu-current.bin';
 const maxBytes = 10_000_000;
@@ -32,10 +33,12 @@ function metadata(value: unknown): PreparedRoadNetwork | undefined {
     || typeof v.sourceDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v.sourceDate)) return undefined;
   return { region: 'cebu', sha256: v.sha256, bytes: v.bytes, sourceDate: v.sourceDate };
 }
-export async function loadRoadNetworkPackage(directory = join(process.cwd(), 'road-data/cebu')): Promise<Package | null> {
+export async function loadRoadNetworkPackage(directory?: string): Promise<Package | null> {
   let raw: string;
-  try { raw = await readFile(join(directory, 'manifest.json'), 'utf8'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw unavailable(); }
+  if (directory) {
+    try { raw = await readFile(join(directory, 'manifest.json'), 'utf8'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw unavailable(); }
+  } else raw = JSON.stringify(preparedManifest);
   try {
     const manifest = record(JSON.parse(raw));
     const info = metadata(manifest);
@@ -43,9 +46,9 @@ export async function loadRoadNetworkPackage(directory = join(process.cwd(), 'ro
     if (!info || !Array.isArray(chunks) || chunks.length < 1 || chunks.length > 100 || new Set(chunks).size !== chunks.length) throw unavailable();
     const buffers: Buffer[] = [];
     let total = 0;
-    for (const filename of chunks) {
+    for (const [index,filename] of chunks.entries()) {
       if (typeof filename !== 'string' || !/^[\w-]+\.b64$/.test(filename)) throw unavailable();
-      const encoded = (await readFile(join(directory, filename), 'utf8')).replace(/\s/g, '');
+      const encoded = (directory ? await readFile(join(directory, filename), 'utf8') : preparedChunks[index] ?? '').replace(/\s/g, '');
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw unavailable();
       const decoded = Buffer.from(encoded, 'base64');
       if (decoded.toString('base64') !== encoded) throw unavailable();

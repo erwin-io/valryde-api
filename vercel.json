@@ -1,10 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "fastify",
-  "functions": {
-    "src/app.ts": {
-      "includeFiles": "road-data/cebu/**",
-      "maxDuration": 90
-    }
-  }
+  "framework": "fastify"
 }
