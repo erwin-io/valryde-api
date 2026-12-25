@@ -269,6 +269,19 @@ export class TransitService {
     routeId: string,
     input: { publicName?: string; description?: string | null; routeColorHex?: string; status?: RecordStatus },
   ): Promise<TransitRoute> {
+    if (input.status === 'ACTIVE') {
+      const published = await client.query(
+        `SELECT 1 FROM transit_routes tr
+         JOIN route_operating_plan_state s ON s.route_id=tr.id
+         JOIN route_operating_plans p ON p.id=s.live_plan_id AND p.route_id=tr.id
+         WHERE tr.id=$1 AND (tr.status='ACTIVE' OR
+           (p.status='APPROVED' AND
+             (SELECT count(*) FROM route_operating_plan_directions d WHERE d.plan_id=p.id AND d.status='ACTIVE')
+              = CASE WHEN p.service_type='TWO_WAY' THEN 2 ELSE 1 END))`,
+        [routeId],
+      );
+      if (!published.rowCount) throw new ApiError(409,'ROUTE_NOT_APPROVED','Activate a complete approved operating plan before publishing the route');
+    }
     const result = await client.query<RouteRow>(
       `UPDATE transit_routes SET
          public_name = COALESCE($2, public_name),
@@ -292,120 +305,6 @@ export class TransitService {
       fields: Object.keys(input),
     }, client);
     return mapRoute(row);
-  }
-
-  async createDirection(
-    actor: User,
-    routeId: string,
-    input: {
-      directionLabel: string;
-      originName: string;
-      destinationName: string;
-      geometry: LineStringGeometry;
-      corridorM?: number;
-    },
-  ): Promise<RouteDirection> {
-    await this.requireRoute(routeId);
-    validateLineString(input.geometry);
-    try {
-      const result = await this.pool.query<DirectionRow>(
-        `${directionInsert}
-         VALUES ($1, $2, $3, $4, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6)
-         RETURNING ${directionReturning}`,
-        [
-          routeId,
-          input.directionLabel.trim(),
-          input.originName.trim(),
-          input.destinationName.trim(),
-          JSON.stringify(input.geometry),
-          input.corridorM ?? 100,
-        ],
-      );
-      const direction = mapDirection(requireRow(result.rows[0]));
-      await this.audit(actor.id, 'ROUTE_DIRECTION_CREATED', 'ROUTE_DIRECTION', direction.id, {
-        routeId,
-      });
-      return direction;
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ApiError(409, 'CONFLICT', 'Direction label already exists for this route');
-      }
-      throw error;
-    }
-  }
-
-  async updateDirection(
-    actor: User,
-    directionId: string,
-    input: {
-      directionLabel?: string;
-      originName?: string;
-      destinationName?: string;
-      geometry?: LineStringGeometry;
-      corridorM?: number;
-      status?: RecordStatus;
-    },
-  ): Promise<RouteDirection> {
-    await this.requireDirection(directionId, false);
-    if (input.geometry !== undefined) validateLineString(input.geometry);
-    // Geometry, corridor and status change compliance for every jeepney using this direction (X8).
-    const material = input.geometry !== undefined || input.corridorM !== undefined || input.status !== undefined;
-    try {
-      return await runContextMutation(this.pool, {
-        affected: (executor) =>
-          material ? assignedJeepneys(executor, 'id', directionId) : Promise.resolve([]),
-        lockAnchors: (client) => lockTrackingAnchors(client, 'direction', [directionId]),
-        apply: (client) => this.applyDirectionUpdate(client, actor, directionId, input),
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ApiError(409, 'CONFLICT', 'Direction label already exists for this route');
-      }
-      throw error;
-    }
-  }
-
-  private async applyDirectionUpdate(
-    client: pg.PoolClient,
-    actor: User,
-    directionId: string,
-    input: {
-      directionLabel?: string;
-      originName?: string;
-      destinationName?: string;
-      geometry?: LineStringGeometry;
-      corridorM?: number;
-      status?: RecordStatus;
-    },
-  ): Promise<RouteDirection> {
-    const result = await client.query<DirectionRow>(
-      `UPDATE route_directions SET
-         direction_label = COALESCE($2, direction_label),
-         origin_name = COALESCE($3, origin_name),
-         destination_name = COALESCE($4, destination_name),
-         geometry = CASE WHEN $5::boolean
-           THEN ST_SetSRID(ST_GeomFromGeoJSON($6), 4326) ELSE geometry END,
-         corridor_m = COALESCE($7, corridor_m),
-         status = COALESCE($8::record_status, status),
-         updated_at = now()
-       WHERE id = $1 RETURNING ${directionReturning}`,
-      [
-        directionId,
-        input.directionLabel?.trim() ?? null,
-        input.originName?.trim() ?? null,
-        input.destinationName?.trim() ?? null,
-        input.geometry !== undefined,
-        input.geometry === undefined ? null : JSON.stringify(input.geometry),
-        input.corridorM ?? null,
-        input.status ?? null,
-      ],
-    );
-    const row = result.rows[0];
-    if (row === undefined) throw new ApiError(404, 'NOT_FOUND', 'Route direction not found');
-    await this.audit(actor.id, 'ROUTE_DIRECTION_UPDATED', 'ROUTE_DIRECTION', directionId, {
-      fields: Object.keys(input),
-    }, client);
-    return mapDirection(row);
   }
 
   async assignRoute(
@@ -445,6 +344,14 @@ export class TransitService {
           await lockTrackingAnchors(client, 'direction', [input.routeDirectionId]);
           // The preflight check may have raced an Admin status change. Recheck after both anchors.
           await this.requireDirection(input.routeDirectionId, true, client);
+          const eventOnly = await client.query(
+            `SELECT 1 FROM route_operating_plan_state s JOIN route_operating_plans p ON p.id=s.live_plan_id
+             WHERE s.route_id=$1 AND p.kind='EVENT' AND NOT EXISTS (
+               SELECT 1 FROM route_operating_plan_directions d WHERE d.plan_id=s.default_plan_id
+               AND d.direction_id=$2 AND d.status='ACTIVE'
+             )`,[routeId,input.routeDirectionId],
+          );
+          if (eventOnly.rowCount) throw new ApiError(409,'ROUTE_NOT_APPROVED','This temporary event direction has no active Normal fallback; it cannot receive a permanent assignment');
         },
         apply: (client) => this.applyRouteAssignment(client, actor, input),
       });
@@ -765,13 +672,6 @@ const directionSelect = `SELECT rd.id, rd.route_id, rd.direction_label, rd.origi
   rd.status, rd.created_at, rd.updated_at
   FROM route_directions rd JOIN transit_routes tr ON tr.id = rd.route_id`;
 
-const directionInsert = `INSERT INTO route_directions(
-  route_id, direction_label, origin_name, destination_name, geometry, corridor_m
-)`;
-
-const directionReturning = `id, route_id, direction_label, origin_name, destination_name,
-  ST_AsGeoJSON(geometry)::json AS geometry, corridor_m, status, created_at, updated_at`;
-
 function groupJeepneys(executor: QueryExecutor, groupId: string): Promise<string[]> {
   return executor
     .query<{ id: string }>('SELECT jeepney_id AS id FROM fleet_group_jeepneys WHERE group_id = $1', [groupId])
@@ -935,7 +835,7 @@ function attachDirections(
   }));
 }
 
-function validateLineString(geometry: LineStringGeometry): void {
+export function validateLineString(geometry: LineStringGeometry): void {
   if (geometry.coordinates.length < 2) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'LineString requires at least two positions');
   }

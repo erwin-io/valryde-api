@@ -139,99 +139,35 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
     const routeId = routeResponse.json<{ route: { id: string } }>().route.id;
     routeIds.push(routeId);
 
-    const invalidGeometry = await app.inject({
-      method: 'POST',
-      url: `/api/admin/transit-routes/${routeId}/directions`,
-      headers: auth(adminToken),
-      payload: {
-        directionLabel: 'Outbound',
-        originName: 'Bulacao',
-        destinationName: 'Colon',
-        geometry: { type: 'LineString', coordinates: [[200, 10], [123.9, 10.3]] },
-      },
-    });
+    const base=`/api/admin/transit-routes/${routeId}/plans`;
+    const list=await app.inject({method:'GET',url:base,headers:auth(adminToken)});
+    expect(list.statusCode).toBe(200);
+    let plan=list.json<{plans:Array<{id:string;revision:number}>}>().plans[0]!;
+    expect((await app.inject({method:'POST',url:`/api/admin/transit-routes/${routeId}/directions`,headers:auth(adminToken),payload:{directionLabel:'Legacy',originName:'Bulacao',destinationName:'Colon',geometry:{type:'LineString',coordinates:[[123.86,10.26],[123.9,10.3]]}}})).json()).toMatchObject({error:{code:'PLAN_EDIT_REQUIRED'}});
+    const invalidGeometry = await app.inject({method:'POST',url:`${base}/${plan.id}/directions`,headers:auth(adminToken),payload:{expectedRevision:plan.revision,directionLabel:'Outbound',originName:'Bulacao',destinationName:'Colon',geometry:{type:'LineString',coordinates:[[200,10],[123.9,10.3]]}}});
     expect(invalidGeometry.statusCode).toBe(400);
-
-    const directionResponse = await app.inject({
-      method: 'POST',
-      url: `/api/admin/transit-routes/${routeId}/directions`,
-      headers: auth(adminToken),
-      payload: {
-        directionLabel: 'Outbound',
-        originName: 'Bulacao',
-        destinationName: 'Colon',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [123.86, 10.26],
-            [123.9, 10.3],
-          ],
-        },
-        corridorM: 100,
-      },
-    });
-    expect(directionResponse.statusCode).toBe(201);
-    const directionId = directionResponse.json<{ direction: { id: string } }>().direction.id;
-
-    const inboundResponse = await app.inject({
-      method: 'POST',
-      url: `/api/admin/transit-routes/${routeId}/directions`,
-      headers: auth(adminToken),
-      payload: {
-        directionLabel: 'Inbound',
-        originName: 'Colon',
-        destinationName: 'Bulacao',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [123.9, 10.3],
-            [123.86, 10.26],
-          ],
-        },
-      },
-    });
-    expect(inboundResponse.statusCode).toBe(201);
-    const inboundId = inboundResponse.json<{ direction: { id: string } }>().direction.id;
-
-    const duplicateLabelUpdate = await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/route-directions/${inboundId}`,
-      headers: auth(adminToken),
-      payload: { directionLabel: 'Outbound' },
-    });
+    const outbound=await app.inject({method:'POST',url:`${base}/${plan.id}/directions`,headers:auth(adminToken),payload:{expectedRevision:plan.revision,directionLabel:'Outbound',originName:'Bulacao',destinationName:'Colon',geometry:{type:'LineString',coordinates:[[123.86,10.26],[123.9,10.3]]},corridorM:100}});
+    expect(outbound.statusCode).toBe(200);
+    const od=outbound.json<{plan:{id:string;revision:number;directions:Array<{id:string;directionId:string}>}}>().plan;
+    const directionId=od.directions[0]!.directionId;
+    plan=od;
+    const inbound=await app.inject({method:'POST',url:`${base}/${plan.id}/directions`,headers:auth(adminToken),payload:{expectedRevision:plan.revision,directionLabel:'Inbound',originName:'Colon',destinationName:'Bulacao',geometry:{type:'LineString',coordinates:[[123.9,10.3],[123.86,10.26]]}}});
+    expect(inbound.statusCode).toBe(200);
+    const idraft=inbound.json<{plan:{id:string;revision:number;directions:Array<{id:string;directionId:string;directionLabel:string}>}}>().plan;
+    const inboundDirection=idraft.directions.find(d=>d.directionLabel==='Inbound')!;
+    plan=idraft;
+    const duplicateLabelUpdate=await app.inject({method:'PATCH',url:`${base}/${plan.id}/directions/${inboundDirection.id}`,headers:auth(adminToken),payload:{expectedRevision:plan.revision,directionLabel:'Outbound'}});
     expect(duplicateLabelUpdate.statusCode).toBe(409);
-    expect(duplicateLabelUpdate.json<{ error: { code: string; message: string } }>().error).toEqual(
-      expect.objectContaining({
-        code: 'CONFLICT',
-        message: 'Direction label already exists for this route',
-      }),
-    );
-    const persistedInbound = await pool.query<{ direction_label: string }>(
-      'SELECT direction_label FROM route_directions WHERE id = $1',
-      [inboundId],
-    );
+    const persistedInbound=await pool.query<{direction_label:string}>('SELECT direction_label FROM route_operating_plan_directions WHERE id=$1',[inboundDirection.id]);
     expect(persistedInbound.rows[0]?.direction_label).toBe('Inbound');
-
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: `/api/admin/transit-routes/${routeId}`,
-          headers: auth(adminToken),
-          payload: { status: 'ACTIVE' },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: `/api/admin/route-directions/${directionId}`,
-          headers: auth(adminToken),
-          payload: { status: 'ACTIVE' },
-        })
-      ).statusCode,
-    ).toBe(200);
+    // Physical publication remains explicit and guarded by an approved complete live plan.
+    expect((await app.inject({method:'PATCH',url:`/api/admin/transit-routes/${routeId}`,headers:auth(adminToken),payload:{status:'ACTIVE'}})).statusCode).toBe(409);
+    for(const action of ['submit','approve','activate']){
+      const response=await app.inject({method:'POST',url:`${base}/${plan.id}/${action}`,headers:auth(adminToken),payload:{expectedRevision:plan.revision,reason:'Isolated test fixture route'}});
+      expect(response.statusCode).toBe(200);
+      plan=response.json<{plan:{id:string;revision:number}}>().plan;
+    }
+    expect((await app.inject({method:'PATCH',url:`/api/admin/transit-routes/${routeId}`,headers:auth(adminToken),payload:{status:'ACTIVE'}})).statusCode).toBe(200);
 
     const publicRoutes = await app.inject({
       method: 'GET',
@@ -245,8 +181,9 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
     expect(publicPayload.pagination).toMatchObject({ page: 1, pageSize: 1 });
     expect(publicPayload.pagination.total).toBeGreaterThanOrEqual(1);
     const publicRoute = publicPayload.routes.find((item) => item.id === routeId);
-    expect(publicRoute?.directions[0]).toMatchObject({ id: directionId });
-    expect(publicRoute?.directions[0]?.geometry).toEqual({
+    const publicDirection=publicRoute?.directions.find(d=>d.id===directionId);
+    expect(publicDirection).toMatchObject({ id: directionId });
+    expect(publicDirection?.geometry).toEqual({
       type: 'LineString',
       coordinates: [
         [123.86, 10.26],

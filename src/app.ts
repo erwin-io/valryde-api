@@ -35,6 +35,8 @@ import { authRoutes } from './routes/auth-routes.js';
 import { fleetRoutes } from './routes/fleet-routes.js';
 import { placeRoutes } from './routes/place-routes.js';
 import { transitRoutes } from './routes/transit-routes.js';
+import { operatingPlanRoutes } from './routes/operating-plan-routes.js';
+import { OperatingPlanService } from './services/operating-plan-service.js';
 import { transitExplorerRoutes } from './routes/transit-explorer-routes.js';
 import { vehicleWorkflowRoutes } from './routes/vehicle-workflow-routes.js';
 import { AdminGeofenceService } from './services/admin-geofence-service.js';
@@ -304,6 +306,7 @@ export async function buildApp(options: BuildAppOptions) {
       prefix: '/api',
       transitService: new TransitService(pool),
     });
+    await app.register(operatingPlanRoutes, { prefix: '/api', service: new OperatingPlanService(pool) });
     await app.register(transitExplorerRoutes, { prefix: '/api', explorer: new TransitExplorerService(pool) });
     await app.register(vehicleWorkflowRoutes, {
       prefix: '/api',

@@ -24,3 +24,18 @@ GRANT SELECT, INSERT, UPDATE ON vehicle_latest_states TO valryde_tracking_bridge
 GRANT SELECT, INSERT ON route_compliance_events TO valryde_tracking_bridge;
 
 -- pg_advisory_xact_lock and PostGIS functions are executable by PUBLIC by default; nothing else is granted.
+
+-- Operating-plan scheduler (migration 015): do not grant direct plan, canonical
+-- geometry, assignment, audit, or tracking-context business writes. The only
+-- callable new capability is a no-argument, due-only security-definer function.
+-- Rerun this reviewed grant script after migration 015 if previously applied.
+DO $$
+BEGIN
+  IF to_regprocedure('reconcile_due_route_plans()') IS NOT NULL THEN
+    IF has_schema_privilege('valryde_tracking_bridge',current_schema(),'CREATE') OR
+       has_schema_privilege('valryde_tracking_bridge','public','CREATE') THEN
+      RAISE EXCEPTION 'Bridge role must not have CREATE in trusted reconciler schemas';
+    END IF;
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %I.reconcile_due_route_plans() TO valryde_tracking_bridge', current_schema());
+  END IF;
+END $$;

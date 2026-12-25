@@ -398,34 +398,24 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     });
     expect(route.statusCode).toBe(201);
     const routeId = route.json<{ route: { id: string } }>().route.id;
-    const direction = await app.inject({
-      method: 'POST',
-      url: `/api/admin/transit-routes/${routeId}/directions`,
-      remoteAddress: nextRemoteAddress(),
-      headers: auth(token(admin)),
-      payload: {
-        directionLabel: label,
-        originName: 'Origin',
-        destinationName: 'Destination',
-        geometry: { type: 'LineString', coordinates: [[123.86, 10.26], [123.9, 10.3]] },
-      },
-    });
-    expect(direction.statusCode).toBe(201);
-    const directionId = direction.json<{ direction: { id: string } }>().direction.id;
-    await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/transit-routes/${routeId}`,
-      remoteAddress: nextRemoteAddress(),
-      headers: auth(token(admin)),
-      payload: { status: 'ACTIVE' },
-    });
-    await app.inject({
-      method: 'PATCH',
-      url: `/api/admin/route-directions/${directionId}`,
-      remoteAddress: nextRemoteAddress(),
-      headers: auth(token(admin)),
-      payload: { status: 'ACTIVE' },
-    });
+    const base=`/api/admin/transit-routes/${routeId}/plans`;
+    const list=await app.inject({method:'GET',url:base,remoteAddress:nextRemoteAddress(),headers:auth(token(admin))});
+    expect(list.statusCode).toBe(200);
+    let plan=list.json<{plans:Array<{id:string;revision:number}>}>().plans[0]!;
+    const edit=await app.inject({method:'PATCH',url:`${base}/${plan.id}`,remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{expectedRevision:plan.revision,serviceType:'ONE_WAY'}});
+    expect(edit.statusCode).toBe(200);
+    plan=edit.json<{plan:{id:string;revision:number}}>().plan;
+    const added=await app.inject({method:'POST',url:`${base}/${plan.id}/directions`,remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{expectedRevision:plan.revision,directionLabel:label,originName:'Origin',destinationName:'Destination',geometry:{type:'LineString',coordinates:[[123.86,10.26],[123.9,10.3]]}}});
+    expect(added.statusCode).toBe(200);
+    const draft=added.json<{plan:{id:string;revision:number;directions:Array<{directionId:string}>}}>().plan;
+    const directionId=draft.directions[0]!.directionId;
+    plan=draft;
+    for(const action of ['submit','approve','activate']){
+      const result=await app.inject({method:'POST',url:`${base}/${plan.id}/${action}`,remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{expectedRevision:plan.revision,reason:'Isolated integration fixture: independent test route'}});
+      expect(result.statusCode).toBe(200);
+      plan=result.json<{plan:{id:string;revision:number}}>().plan;
+    }
+    expect((await app.inject({method:'PATCH',url:`/api/admin/transit-routes/${routeId}`,remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{status:'ACTIVE'}})).statusCode).toBe(200);
     return directionId;
   }
 

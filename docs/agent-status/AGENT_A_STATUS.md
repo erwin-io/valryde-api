@@ -138,6 +138,36 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### Operating plans — route details rework (2026-12-25, candidate)
+
+- Introduces migration 015, static approved operating-plan snapshots, stable direction slots,
+  Normal/default and event schedules, and one live projection. Existing route identity,
+  publication status, direction IDs, vehicle assignments and historical tracking records remain
+  unchanged during backfill. Legacy invalid active routes remain visible, read-only, and
+  explicitly require review; drafts remain unpublished.
+- Admin mutations use the dedicated plan endpoints with expected-revision checks. Approved
+  plans cannot be edited; clone to a new draft instead. Old direct direction writes reject
+  with `PLAN_EDIT_REQUIRED`; the obsolete mutation implementation was removed.
+  Normal activation never publishes a draft route. Two-way plans require opposite-order
+  reciprocal endpoints (within 1 km); circular plans require closure within 25 m and at least
+  100 m travel. Similarity checks block confident same-plan duplicates/shared terminal paths;
+  external overlap requires explicit review rather than blanket rejection.
+- Scheduling is implemented as a transactional due-only reconciliation function and relies on
+  the existing Bridge scheduler; offline Bridge delays activation/restoration, missed periods
+  are skipped, and blocked restoration is retried rather than guessed. Canonical projection,
+  tracking-context generation, audit event and effective-pointer changes commit together.
+  An assigned stable direction cannot be removed, and event-only assignment cannot undermine
+  restoration to approved Normal. The limited Bridge role receives only execution of the
+  reconciler, not direct plan/direction/assignment writes; its reviewed grant script remains
+  the setup path for new environments.
+- Disposable PG17/PostGIS verification: 45 test files, 321 passed / 1 intentional CI skip;
+  lint, strict typecheck and production build pass. Seven legacy route variants preserved
+  exact canonical rows; migration 015 followed by reserved 013/014 succeeded with all
+  15 ledger entries. No package/dependency changes, production mutation, or PC sync.
+  Coordinate migration, API, Admin and Bridge versions before release; reserved migrations
+  013/014 are independent and not included here.
+
+
 ### 2026-12-25 — Repair concurrent transit integration fixture isolation
 - Published API main `3c7157ad784a03757661f3bb9e55c8d8e8df5e01` passed hosted API probes; GitHub CI run 51781744977, job 160082550629, failed the explorer exact-code search assertion after the concurrent legacy transit test ended.
 - Root cause: the older `pg-transit.integration.test.ts` teardown removed every route and direction with route code matching `TEST-%`, including explorer and direct-discovery fixtures from concurrent test workers. The explorer result was legitimately empty after this deletion; no runtime query defect observed.

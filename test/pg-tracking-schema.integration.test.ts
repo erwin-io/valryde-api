@@ -230,6 +230,18 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
   });
 
   it('M4 grants: Bridge role reads A context and writes only B tables, without DELETE', async () => {
+    // Create a due approved event under the owner. The restricted Bridge must
+    // reconcile it through the no-arg function despite a malicious temp shadow.
+    const routeId=(await client.query<{route_id:string}>('SELECT route_id FROM route_directions WHERE id=$1',[directionId])).rows[0]!.route_id;
+    const normal=(await client.query<{id:string}>("UPDATE route_operating_plans SET status='APPROVED',service_type='ONE_WAY' WHERE route_id=$1 RETURNING id",[routeId])).rows[0]!.id;
+    await client.query('INSERT INTO route_operating_direction_slots(id,route_id) VALUES($1,$2)',[directionId,routeId]);
+    await client.query(`INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m,status)
+      SELECT $1,route_id,id,direction_label,origin_name,destination_name,geometry,corridor_m,status FROM route_directions WHERE id=$2`,[normal,directionId]);
+    await client.query('UPDATE route_operating_plan_state SET live_plan_id=$2,default_plan_id=$2 WHERE route_id=$1',[routeId,normal]);
+    const event=(await client.query<{id:string}>(`INSERT INTO route_operating_plans(route_id,name,kind,service_type,status,effective_start,effective_end,schedule_status)
+      VALUES($1,'Due fixture','EVENT','ONE_WAY','APPROVED',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour','SCHEDULED') RETURNING id`,[routeId])).rows[0]!.id;
+    await client.query(`INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m,status)
+      SELECT $1,route_id,id,direction_label,origin_name,destination_name,geometry,corridor_m,status FROM route_directions WHERE id=$2`,[event,directionId]);
     const grants = await readFile(new URL('../db/grants/tracking_bridge_role.sql', import.meta.url), 'utf8');
     await client.query(grants);
     await client.query('SET LOCAL ROLE valryde_tracking_bridge');
@@ -241,6 +253,16 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
       await accepts(() => insert('vehicle_latest_states', onRoute()));
       await accepts(() => client.query("UPDATE tracking_bridge_leases SET phase = 'STOPPED' WHERE deployment_key = 'primary'"));
 
+      await rejects('42501',()=>client.query('UPDATE route_directions SET corridor_m=100 WHERE id=$1',[directionId]));
+      await rejects('42501',()=>client.query('SELECT 1 FROM route_operating_plans'));
+      await rejects('42501',()=>client.query("SELECT activate_route_operating_plan($1,$2,NULL::uuid,'MANUAL')",[routeId,event]));
+      await accepts(async()=>{
+        await client.query('CREATE TEMP TABLE route_operating_plans(id uuid)');
+        await client.query(`SET LOCAL search_path TO pg_temp,${schema},public`);
+        const applied=await client.query(`SELECT * FROM ${schema}.reconcile_due_route_plans()`);
+        expect(applied.rows).toMatchObject([{route_id:routeId,previous_plan_id:normal,live_plan_id:event,status:'APPLIED',affected_jeepney_count:0}]);
+        expect((await client.query(`SELECT * FROM ${schema}.reconcile_due_route_plans()`)).rows).toEqual([]);
+      });
       await rejects('42501', () => client.query("UPDATE jeepneys SET status = 'INACTIVE' WHERE id = $1", [jeepneyId]));
       await rejects('42501', () => client.query('DELETE FROM vehicle_latest_states'));
       await rejects('42501', () => client.query('DELETE FROM route_compliance_events'));

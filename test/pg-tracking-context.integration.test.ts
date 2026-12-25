@@ -182,18 +182,14 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     expect(versions).toEqual(['1', '2', '3', '4']);
   });
 
-  it('T8-X8/T13: updateDirection rolls back geometry and version together when its audit fails', async () => {
+  it('T8-X8/T13: plan activation rolls back geometry and version together when its audit fails', async () => {
     const ownDirectionId = await createDirection('ROLLBACK');
     const jeepneyId = await createJeepney();
     await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
     const before = await state(jeepneyId);
-    await failAuditFor(ownDirectionId, async () => {
-      await expect(
-        transit.updateDirection(admin, ownDirectionId, {
-          corridorM: 250,
-          geometry: { type: 'LineString', coordinates: [[123.8, 10.2], [123.81, 10.21]] },
-        }),
-      ).rejects.toMatchObject({ code: 'P0001' });
+    const prepared = await preparePlan(ownDirectionId, { corridorM:250, geometry:{type:'LineString',coordinates:[[123.8,10.2],[123.81,10.21]]} });
+    await failAuditFor(await routeOf(ownDirectionId), async () => {
+      await expect(activatePlan(ownDirectionId,prepared)).rejects.toMatchObject({ code:'P0001' });
     });
     const direction = await pool.query<{ corridor_m: number; length: number }>(
       'SELECT corridor_m, ST_NPoints(geometry) AS length FROM route_directions WHERE id = $1',
@@ -202,10 +198,13 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     expect(direction.rows[0]).toEqual({ corridor_m: 100, length: 3 });
     expect((await state(jeepneyId)).version).toBe(before.version);
 
-    await transit.updateDirection(admin, ownDirectionId, { corridorM: 250 });
+    await activatePlan(ownDirectionId,prepared);
     expect(Number((await state(jeepneyId)).version)).toBe(Number(before.version) + 1);
-    await transit.updateDirection(admin, ownDirectionId, { originName: 'Renamed origin' });
+    const renamed=await preparePlan(ownDirectionId,{originName:'Renamed origin'});
+    // Preparing a new snapshot never changes the live context.
     expect(Number((await state(jeepneyId)).version)).toBe(Number(before.version) + 1);
+    await activatePlan(ownDirectionId,renamed);
+    expect(Number((await state(jeepneyId)).version)).toBe(Number(before.version) + 2);
   });
 
   it('T15-X7: a mutation blocked beyond its lock budget returns 503 with nothing committed', async () => {
@@ -298,7 +297,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
         );
         await gate.query('SELECT pg_advisory_lock($1::bigint)', [gateKey]);
         edit = target === 'direction'
-          ? transit.updateDirection(admin, newDirectionId, { corridorM: 150 })
+          ? activatePlan(newDirectionId, await preparePlan(newDirectionId, { corridorM: 150 }))
           : transit.updateRoute(admin, routeId, { status: 'INACTIVE' });
         await waitForAdvisoryWaiterCount(1);
         assignment = transit.assignRoute(
@@ -470,7 +469,10 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const ownDirectionId = await createDirection('USABLE');
     await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
     expect((await context.resolve(jeepneyId, pool)).routeUsability).toBe('USABLE');
-    await transit.updateDirection(admin, ownDirectionId, { status: 'INACTIVE' });
+    const omitted=await preparePlan(ownDirectionId,{omitAssigned:true});
+    await expect(activatePlan(ownDirectionId,omitted)).rejects.toMatchObject({message:'PLAN_ASSIGNMENT_CONFLICT'});
+    expect((await context.resolve(jeepneyId,pool)).routeUsability).toBe('USABLE');
+    await transit.updateRoute(admin,await routeOf(ownDirectionId),{status:'INACTIVE'});
     resolved = await context.resolve(jeepneyId, pool);
     expect(resolved).toMatchObject({ routeUsability: 'INACTIVE', telemetryEligible: true, contextVersion: '10' });
   });
@@ -745,22 +747,24 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     expect(await transit.resolveEffectiveRouteDirection(kept)).toMatchObject({ source: 'GROUP', groupId });
   });
 
-  it('T16: updateDirection retries when an assignment to that direction commits after discovery', async () => {
+  it('T16: plan activation prevents late assignments from entering the affected set', async () => {
     const ownDirectionId = await createDirection('EXPAND');
     const assigned = await createJeepney();
     const late = await createJeepney();
     await transit.assignRoute(operator, { jeepneyId: assigned, routeDirectionId: ownDirectionId });
+    const plan=await preparePlan(ownDirectionId,{corridorM:180});
     await withClient(async (holder) => {
       await holder.query('BEGIN');
-      await lockTrackingContexts(holder, [assigned]);
-      const edit = transit.updateDirection(admin, ownDirectionId, { corridorM: 180 });
-      await waitForWaiters(assigned, 1);
-      await transit.assignRoute(operator, { jeepneyId: late, routeDirectionId: ownDirectionId });
+      await lockTrackingContexts(holder,[assigned]);
+      const edit=activatePlan(ownDirectionId,plan);
+      await waitForWaiters(assigned,1);
+      const assignment=transit.assignRoute(operator,{jeepneyId:late,routeDirectionId:ownDirectionId});
+      await waitForAdvisoryWaiterCount(2);
       await holder.query('COMMIT');
-      await edit;
+      await Promise.all([edit,assignment]);
     });
-    // assigned: assignment + edit; late: assignment + edit (only after the retry locked it).
-    expect(await versions([assigned, late])).toEqual([3, 3]);
+    // Existing assignment bumps for activation; late assignment sees only the new geometry.
+    expect(await versions([assigned,late])).toEqual([3,2]);
   });
 
   it('T8-X8: competing route and direction edits on one jeepney serialize; each bumps once', async () => {
@@ -768,15 +772,14 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const routeId = await routeOf(ownDirectionId);
     const jeepneyId = await createJeepney();
     await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
+    const plan=await preparePlan(ownDirectionId,{geometry:{type:'LineString',coordinates:[[123.8,10.2],[123.81,10.21]]}});
     await withClient(async (holder) => {
       await holder.query('BEGIN');
       await lockTrackingContexts(holder, [jeepneyId]);
       const routeEdit = transit.updateRoute(admin, routeId, { status: 'INACTIVE' });
       await waitForWaiters(jeepneyId, 1);
-      const directionEdit = transit.updateDirection(admin, ownDirectionId, {
-        geometry: { type: 'LineString', coordinates: [[123.8, 10.2], [123.81, 10.21]] },
-      });
-      await waitForWaiters(jeepneyId, 2);
+      const directionEdit=activatePlan(ownDirectionId,plan);
+      await waitForAdvisoryWaiterCount(2);
       await holder.query('COMMIT');
       await Promise.all([routeEdit, directionEdit]);
     });
@@ -1007,7 +1010,31 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
        RETURNING id`,
       [route.rows[0]?.id],
     );
-    return direction.rows[0]?.id ?? '';
+    const id=direction.rows[0]!.id,routeId=route.rows[0]!.id;
+    // Real legacy equivalent: backfilled stable slot + approved Normal snapshot.
+    await pool.query('INSERT INTO route_operating_direction_slots(id,route_id) VALUES($1,$2)',[id,routeId]);
+    const normal=(await pool.query<{id:string}>("UPDATE route_operating_plans SET status='APPROVED',service_type='ONE_WAY' WHERE route_id=$1 RETURNING id",[routeId])).rows[0]!.id;
+    await pool.query(`INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m,status)
+      SELECT $1,route_id,id,direction_label,origin_name,destination_name,geometry,corridor_m,status FROM route_directions WHERE id=$2`,[normal,id]);
+    await pool.query('UPDATE route_operating_plan_state SET live_plan_id=$2,default_plan_id=$2 WHERE route_id=$1',[routeId,normal]);
+    return id;
+  }
+
+  async function preparePlan(directionId:string,patch:{corridorM?:number;originName?:string;geometry?:{type:'LineString';coordinates:number[][]};omitAssigned?:boolean}) {
+    const routeId=await routeOf(directionId);
+    const plan=(await pool.query<{id:string}>(`INSERT INTO route_operating_plans(route_id,name,kind,service_type,status)
+      VALUES($1,'Reviewed fixture revision','NORMAL','ONE_WAY','APPROVED') RETURNING id`,[routeId])).rows[0]!.id;
+    const slot=patch.omitAssigned?randomUUID():directionId;
+    if(patch.omitAssigned) await pool.query('INSERT INTO route_operating_direction_slots(id,route_id) VALUES($1,$2)',[slot,routeId]);
+    await pool.query(`INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m,status)
+      SELECT $1,route_id,$3,CASE WHEN $4::boolean THEN 'Replacement' ELSE direction_label END,
+        COALESCE($5,origin_name),destination_name,CASE WHEN $6::text IS NULL THEN geometry ELSE ST_SetSRID(ST_GeomFromGeoJSON($6),4326) END,
+        COALESCE($7,corridor_m),status FROM route_directions WHERE id=$2`,[plan,directionId,slot,patch.omitAssigned??false,patch.originName??null,patch.geometry===undefined?null:JSON.stringify(patch.geometry),patch.corridorM??null]);
+    return plan;
+  }
+
+  async function activatePlan(directionId:string,planId:string):Promise<void>{
+    await pool.query('SELECT activate_route_operating_plan($1,$2,$3,$4)',[await routeOf(directionId),planId,admin.id,'MANUAL']);
   }
 
   async function createJeepney(): Promise<string> {

@@ -331,7 +331,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         tags: [OpenApiTags.transit],
         operationId: 'createRouteDirection',
         summary: 'Create a route direction',
-        description: 'ADMIN-only creation of a WGS84 GeoJSON LineString direction and corridor tolerance.',
+        description: 'Deprecated direct Admin write, returns PLAN_EDIT_REQUIRED; create directions in a draft operating plan.',
         security: [{ bearerAuth: [] }],
         params: Type.Object({ routeId: Uuid }),
         body: Type.Object(
@@ -354,14 +354,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         },
       },
     },
-    async (request, reply) => {
-      const direction = await options.transitService.createDirection(
-        requireUser(request.currentUser),
-        request.params.routeId,
-        request.body,
-      );
-      return reply.code(201).send({ direction: serializeRouteDirection(direction) });
-    },
+    async () => { throw new ApiError(409, 'PLAN_EDIT_REQUIRED', 'Edit directions through a draft operating plan'); },
   );
 
   fastify.patch(
@@ -372,7 +365,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         tags: [OpenApiTags.transit],
         operationId: 'updateRouteDirection',
         summary: 'Update a route direction',
-        description: 'ADMIN-only update of direction labels, endpoints, geometry, corridor, or lifecycle status.',
+        description: 'Deprecated direct Admin write, returns PLAN_EDIT_REQUIRED; edit directions in a draft operating plan.',
         security: [{ bearerAuth: [] }],
         params: Type.Object({ directionId: Uuid }),
         body: Type.Object(
@@ -398,15 +391,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         },
       },
     },
-    async (request) => ({
-      direction: serializeRouteDirection(
-        await options.transitService.updateDirection(
-          requireUser(request.currentUser),
-          request.params.directionId,
-          request.body,
-        ),
-      ),
-    }),
+    async () => { throw new ApiError(409, 'PLAN_EDIT_REQUIRED', 'Edit directions through a draft operating plan'); },
   );
 
   fastify.post(
