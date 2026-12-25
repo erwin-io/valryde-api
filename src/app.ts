@@ -75,7 +75,7 @@ export interface BuildAppOptions {
 
 // Location queries and native callback challenges must never appear in Fastify request logs.
 const nativeCallbackPaths = ['/auth/verify-email', '/auth/reset-password', '/account/confirm-email-change'];
-const privateQueryPaths = new Set(['/api/places/search', '/api/transit-routes/discover', '/api/transit-routes/explore', ...nativeCallbackPaths]);
+const privateQueryPaths = new Set(['/api/places/search', '/api/places/reverse', '/api/transit-routes/discover', '/api/transit-routes/explore', ...nativeCallbackPaths]);
 
 export function requestLogSerializer(request: {
   method: string;

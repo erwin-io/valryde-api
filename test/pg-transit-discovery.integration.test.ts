@@ -11,7 +11,7 @@ const databaseSchema = process.env.TEST_DATABASE_SCHEMA ?? 'dbo';
 const describeDatabase = databaseUrl === undefined ? describe.skip : describe;
 
 // Fixtures sit on an isolated Palawan street so other suites' Cebu routes cannot match.
-const lat = 9.5;
+const lat = 9.6; // Keep separate from the explorer suite's 9.5-degree fixture.
 const west = 118.7;
 const east = 118.74;
 

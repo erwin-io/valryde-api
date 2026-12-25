@@ -79,4 +79,42 @@ export const placeRoutes: FastifyPluginAsync<PlaceRoutesOptions> = async (instan
       return { places, attribution: '© OpenStreetMap contributors' };
     },
   );
+  fastify.get(
+    '/places/reverse',
+    {
+      preHandler: fastify.requireRoles('ADMIN'),
+      config: {
+        rateLimit: {
+          max: 12,
+          timeWindow: '1 minute',
+          hook: 'preHandler',
+          keyGenerator: (request) => request.currentUser?.id ?? request.ip,
+        },
+      },
+      schema: {
+        tags: [OpenApiTags.placeSearch],
+        operationId: 'reversePlace',
+        summary: 'Suggest a place name for a route endpoint',
+        description: 'Admin only. Returns a nearby OpenStreetMap place or null; does not move the supplied waypoint. Coordinates are not logged or persisted.',
+        security: [{ bearerAuth: [] }],
+        querystring: Type.Object({
+          lat: Type.Number({ minimum: 4.0, maximum: 21.5 }),
+          lng: Type.Number({ minimum: 116.0, maximum: 127.0 }),
+        }, { additionalProperties: false }),
+        response: {
+          200: Type.Object({ place: Type.Union([PlaceSchema, Type.Null()]), attribution: Type.String() }),
+          400: ErrorSchema,
+          401: ErrorSchema,
+          403: ErrorSchema,
+          429: ErrorSchema,
+          503: ErrorSchema,
+        },
+      },
+    },
+    async (request) => ({
+      place: await options.geocoderService.reverse(request.query),
+      attribution: '© OpenStreetMap contributors',
+    }),
+  );
+
 };

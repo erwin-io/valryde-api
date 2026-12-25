@@ -139,6 +139,20 @@ describe('Photon geocoder adapter', () => {
     });
   });
 
+  it('reverse geocodes only nearby Philippine places through the configured provider', async () => {
+    const fetch = fakeFetch(() => json({ features: [
+      photonFeature({ countrycode: 'ID' }),
+      photonFeature({ osm_id: 2 }, [123.95, 10.35]),
+      photonFeature(),
+    ] }));
+    const adapter = new PhotonGeocoderService('https://photon.test/', fetch.impl);
+    expect(await adapter.reverse({ lat: 10.3181, lng: 123.905 })).toMatchObject({ name: 'Ayala Center Cebu' });
+    const url = new URL(fetch.calls[0]!.url);
+    expect(url.pathname).toBe('/reverse');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ lat: '10.3181', lon: '123.905', limit: '3', lang: 'en', radius: '0.25' });
+    expect(await adapter.reverse({ lat: 10.4, lng: 124 })).toBeNull();
+  });
+
   it('keeps the disabled adapter as a 503, never a fabricated result', async () => {
     await expect(new DisabledGeocoderService().search()).rejects.toBeInstanceOf(ApiError);
   });
@@ -171,6 +185,11 @@ describe('geocoder configuration', () => {
 
 describe('GET /api/places/search', () => {
   class RecordingGeocoder implements GeocoderService {
+    readonly reverseCalls: GeoPoint[] = [];
+    async reverse(point: GeoPoint): Promise<Place | null> {
+      this.reverseCalls.push(point);
+      return { id: 'osm:N:1', name: 'Parkmall', label: 'Parkmall, Mandaue', lat: point.lat, lng: point.lng };
+    }
     readonly calls: Array<{ query: string; bias: GeoPoint; limit: number }> = [];
     async search(query: string, bias: GeoPoint, limit: number, includeViewport = false): Promise<Place[]> {
       this.calls.push({ query, bias, limit });
@@ -257,10 +276,31 @@ describe('GET /api/places/search', () => {
     expect(limited.json<{ error: { code: string } }>().error.code).toBe('RATE_LIMITED');
   });
 
+  it('restricts reverse lookup to administrators and validates coordinates before contacting the provider', async () => {
+    const url = '/api/places/reverse?lat=10.3&lng=123.9';
+    expect((await search(url, false)).statusCode).toBe(401);
+    expect((await search(url)).statusCode).toBe(403);
+    expect(geocoder.reverseCalls).toHaveLength(0);
+    const account = await repository.createUser({ email: 'admin@example.com', passwordHash: 'unused',
+      displayName: 'Admin', role: 'COMMUTER', emailVerifiedAt: new Date() });
+    const admin = await repository.addRole(account.id, 'ADMIN');
+    token = app.jwt.sign({ sub: admin.id, roles: admin.roles, ver: admin.credentialsVersion, type: 'access' });
+    expect((await search('/api/places/reverse?lat=99&lng=123.9')).statusCode).toBe(400);
+    expect((await search('/api/places/reverse?lat=10.3')).statusCode).toBe(400);
+    expect(geocoder.reverseCalls).toHaveLength(0);
+    const result = await search(url);
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({ place: { name: 'Parkmall' }, attribution: '© OpenStreetMap contributors' });
+    expect(geocoder.reverseCalls).toEqual([{ lat: 10.3, lng: 123.9 }]);
+    for (let i = 1; i < 12; i++) expect((await search(url)).statusCode).toBe(200);
+    expect((await search(url)).statusCode).toBe(429);
+  });
+
   it('logs location-query paths without their query string', () => {
     const base = { method: 'GET', hostname: 'api.test', ip: '127.0.0.1' };
     expect(requestLogSerializer({ ...base, url: '/api/places/search?q=home&lat=10.3&lng=123.9' }).url)
       .toBe('/api/places/search');
+    expect(requestLogSerializer({ ...base, url: '/api/places/reverse?lat=10.3&lng=123.9' }).url).toBe('/api/places/reverse');
     expect(requestLogSerializer({ ...base, url: '/api/transit-routes/discover?lat=10.3&lng=123.9' }).url)
       .toBe('/api/transit-routes/discover');
     expect(requestLogSerializer({ ...base, url: '/api/transit-routes?q=colon' }).url)

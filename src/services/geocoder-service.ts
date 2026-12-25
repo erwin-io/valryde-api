@@ -25,6 +25,7 @@ export interface GeoPoint {
 /** Replaceable place-search adapter; the API never exposes a raw provider response. */
 export interface GeocoderService {
   search(query: string, bias: GeoPoint, limit: number, includeViewport?: boolean): Promise<Place[]>;
+  reverse(point: GeoPoint): Promise<Place | null>;
 }
 
 // Philippines envelope shared with the request validation (G6 proposal §2).
@@ -44,6 +45,10 @@ function unavailable(): ApiError {
 
 export class DisabledGeocoderService implements GeocoderService {
   async search(): Promise<Place[]> {
+    throw unavailable();
+  }
+
+  async reverse(): Promise<Place | null> {
     throw unavailable();
   }
 }
@@ -76,6 +81,22 @@ export class PhotonGeocoderService implements GeocoderService {
       ].join(','),
     }).toString();
 
+    return this.fetchPlaces(url, limit, includeViewport);
+  }
+
+  async reverse(point: GeoPoint): Promise<Place | null> {
+    const url = new URL('reverse', this.baseUrl);
+    url.search = new URLSearchParams({ lat: String(point.lat), lon: String(point.lng), limit: '3', lang: 'en', radius: '0.25' }).toString();
+    const places = await this.fetchPlaces(url, 3, false);
+    // Do not present a distant provider representative point as the selected endpoint.
+    return places.find(place => {
+      const dy = (place.lat - point.lat) * 111_320;
+      const dx = (place.lng - point.lng) * 111_320 * Math.cos(point.lat * Math.PI / 180);
+      return Math.hypot(dx, dy) <= 250;
+    }) ?? null;
+  }
+
+  private async fetchPlaces(url: URL, limit: number, includeViewport: boolean): Promise<Place[]> {
     let body: unknown;
     try {
       const response = await this.fetchImpl(url, {
