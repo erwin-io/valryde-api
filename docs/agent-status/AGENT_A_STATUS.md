@@ -138,6 +138,16 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### 2026-12-25 19:45 +08:00 — Commuter MVP 74 spatial catalogue (cloud-only)
+- Implementation: READY_FOR_REVIEW after full cloud regression evidence; Tech Lead integration and publication review pending.
+- Base: canonical main `290f17e49e233a8cc8a288d0914ec11038f83d6f`; isolated cloud clone on main only, no remote changes.
+- Added public bounded `/api/transit-routes/explore` and `/api/transit-routes/cities` contracts, preserving existing list, detail, direct-discovery, geocoder and authenticated vehicle APIs. Spatial matching uses active route direction geometry, no live vehicle or assignment records. Search/pagination is one SQL statement. Location query redacted in Fastify request logger; no storage or private tracking expansion.
+- Source dataset: checked nine valid NAMRIA/PSA/OCHA geoBoundaries PHL ADM3 reference-2020 polygons; verified matching city/municipality codes from PSA; compact data 331 KiB, CC BY 3.0 IGO attribution. Actual polygon filter, not bounding box; display bounds only. No migration, paid provider, new dependency, production data writes or production release.
+- Changed: `src/app.ts`, dedicated transit-explorer route/service/data module, reproducible boundary extraction and documentation, targeted request/OpenAPI/PostGIS tests. Existing endpoint and schema implementation untouched.
+- Initial integration test run: all four new PostgreSQL spatial cases passed, but initial unit test harness lacked required error requestId (fixed/25 targeted HTTP+OpenAPI cases now pass); old geofence test requires explicit disposable database name valryde_test; two existing auth tests exceeded 5-second timeout during concurrent cloud runs. Fresh correctly named disposable PostgreSQL 17.12/PostGIS 3.5.2 cluster rerun with 30-second timeouts and two workers passed all 303 tests in 42 files, including five new PostGIS cases and twenty new request cases. Canonical12 migrations applied only to isolated localhost test DB. Lint, strict typecheck, production tsc build and diff-check passed. Lockfile unchanged, no new runtime dependencies.
+- Next: Tech Lead review of exact commit, client contract compatibility and city attribution, then supervised release. No user PC or deployment involvement.
+
+
 ### 2026-10-23 15:45 +08:00 — Codex Agent A takeover review checkpoint
 
 - Action / reason: Inventoried all API worktrees and local-only work; fetched remote metadata without altering checkout files; reviewed #31 and #29. Earlier entries dated 20:00 and 22:00 on this same date were already present and are future-dated relative to this session's local clock; they are preserved below.

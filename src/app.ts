@@ -35,6 +35,7 @@ import { authRoutes } from './routes/auth-routes.js';
 import { fleetRoutes } from './routes/fleet-routes.js';
 import { placeRoutes } from './routes/place-routes.js';
 import { transitRoutes } from './routes/transit-routes.js';
+import { transitExplorerRoutes } from './routes/transit-explorer-routes.js';
 import { vehicleWorkflowRoutes } from './routes/vehicle-workflow-routes.js';
 import { AdminGeofenceService } from './services/admin-geofence-service.js';
 import { AuthService } from './services/auth-service.js';
@@ -46,6 +47,7 @@ import {
   type GeocoderService,
 } from './services/geocoder-service.js';
 import { TransitService } from './services/transit-service.js';
+import { TransitExplorerService } from './services/transit-explorer-service.js';
 import { VehicleWorkflowService } from './services/vehicle-workflow-service.js';
 import {
   GoogleAuthLibraryIdentityService,
@@ -71,7 +73,7 @@ export interface BuildAppOptions {
 
 // Location queries and native callback challenges must never appear in Fastify request logs.
 const nativeCallbackPaths = ['/auth/verify-email', '/auth/reset-password', '/account/confirm-email-change'];
-const privateQueryPaths = new Set(['/api/places/search', '/api/transit-routes/discover', ...nativeCallbackPaths]);
+const privateQueryPaths = new Set(['/api/places/search', '/api/transit-routes/discover', '/api/transit-routes/explore', ...nativeCallbackPaths]);
 
 export function requestLogSerializer(request: {
   method: string;
@@ -302,6 +304,7 @@ export async function buildApp(options: BuildAppOptions) {
       prefix: '/api',
       transitService: new TransitService(pool),
     });
+    await app.register(transitExplorerRoutes, { prefix: '/api', explorer: new TransitExplorerService(pool) });
     await app.register(vehicleWorkflowRoutes, {
       prefix: '/api',
       workflowService: new VehicleWorkflowService(pool),

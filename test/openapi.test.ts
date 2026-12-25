@@ -98,6 +98,10 @@ describe('OpenAPI documentation', () => {
     expect(document.paths['/transit-routes']?.get?.security).toBeUndefined();
     expect(document.paths['/transit-routes/{routeId}']?.get?.security).toBeUndefined();
     expect(document.paths['/transit-routes/discover']?.get?.security).toBeUndefined();
+    expect(document.paths['/transit-routes/explore']?.get).toMatchObject({ operationId: 'explorePublicTransitRoutes' });
+    expect(document.paths['/transit-routes/explore']?.get?.security).toBeUndefined();
+    expect(document.paths['/transit-routes/cities']?.get).toMatchObject({ operationId: 'listTransitExplorerCities' });
+    expect(document.paths['/transit-routes/cities']?.get?.security).toBeUndefined();
     expect(document.paths['/places/search']?.get?.security).toEqual([{ bearerAuth: [] }]);
     expect(document.paths['/auth/me']?.get?.security).toEqual([{ bearerAuth: [] }]);
     expect(document.paths['/admin/users/']?.get?.security).toEqual([{ bearerAuth: [] }]);
