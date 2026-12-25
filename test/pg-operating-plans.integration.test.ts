@@ -299,6 +299,7 @@ describeDatabase('operating plan approval and effective projection', () => {
         201,
       )
     ).json<Detail>().plan;
+    expect(plan.validation.errors).toContain('This service type requires exactly 2 configured directions.');
     plan = (
       await mutation('POST', `${base}/${plan.id}/directions`, {
         expectedRevision: plan.revision,

@@ -318,7 +318,7 @@ export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, r
     count(*) FILTER(WHERE NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry) OR NOT ST_CoveredBy(geometry,ST_MakeEnvelope(116,4,127,21.5,4326)))::int AS invalid
     FROM route_operating_plan_directions WHERE route_id=$1 AND plan_id=$2 AND status IN ('DRAFT','ACTIVE')`, [routeId, planId]);
   if ((summary.rows[0]?.count ?? 0) > p.maxPlanDirections) {
-    evaluation.errors.push(`Similarity review cannot safely run above ${p.maxPlanDirections} draft or active directions in one plan.`);
+    evaluation.errors.push(`Similarity review cannot safely run above ${p.maxPlanDirections} draft or configured directions in one plan.`);
     return evaluation;
   }
   if ((summary.rows[0]?.invalid ?? 0) > 0) {

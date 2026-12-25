@@ -266,7 +266,7 @@ export class OperatingPlanService {
     if (p.status === 'LEGACY')
       errors.push('Imported legacy plan requires a new valid Normal draft and review.');
     if (active.length !== count)
-      errors.push(`This service type requires exactly ${count} active direction${count === 1 ? '' : 's'}.`);
+      errors.push(`This service type requires exactly ${count} configured direction${count === 1 ? '' : 's'}.`);
     if (
       active.some((d) => d.geometry.coordinates.length < 2) ||
       (
@@ -277,7 +277,7 @@ export class OperatingPlanService {
         )
       ).rowCount
     )
-      errors.push('Each active direction needs valid nonzero route geometry.');
+      errors.push('Each configured direction needs valid nonzero route geometry.');
     if (p.service_type === 'TWO_WAY' && active.length === 2) {
       const reciprocal = (
         await executor.query<{ reciprocal: boolean }>(
