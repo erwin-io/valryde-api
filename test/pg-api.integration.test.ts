@@ -83,7 +83,7 @@ describeDatabase('Fastify API with PostgreSQL', () => {
     const smtpApp = await buildApp({config:{...config,email:{
       deliveryMode:'smtp',from:'fixture@example.test',verificationOrigin:'https://fixture.example.test/verify',
       passwordResetOrigin:'https://fixture.example.test/reset',emailChangeOrigin:'https://fixture.example.test/confirm',
-      smtp:{host:'unused.invalid',port:465,secure:true}
+      smtp:{host:'unused.invalid',port:465,secure:true,requireTLS:false}
     }},notificationService:capture,logger:false});
     try {
       const login = await smtpApp.inject({method:'POST',url:'/api/auth/login',payload:{email,password:'Demo!123'}});

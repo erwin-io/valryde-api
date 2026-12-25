@@ -27,6 +27,7 @@ export class SmtpEmailService implements EmailService {
       host: config.smtp.host,
       port: config.smtp.port,
       secure: config.smtp.secure,
+      requireTLS: config.smtp.requireTLS,
       ...(config.smtp.user === undefined
         ? {}
         : { auth: { user: config.smtp.user, pass: config.smtp.password } }),

@@ -14,37 +14,33 @@ Every interactive environment uses the existing `SmtpEmailService` through `Emai
 - automated/integration tests only: Mailpit may temporarily replace the real provider;
 - controlled direct database seeding only: no notification is sent.
 
-Only one SMTP profile is active in an API process. The application remains provider-neutral. Provider host, port, implicit TLS, credentials, sender, and link destinations come only from environment variables.
+Only one SMTP profile is active in an API process. The application remains provider-neutral. Provider host, port, credentials, sender, and link destinations come from environment variables. TLS is inferred from the port.
 
 ## 2. Canonical variables
 
 ```dotenv
-EMAIL_DELIVERY_MODE=smtp
-EMAIL_FROM="VALRYDE <AUTHORIZED_SENDER>"
+SMTP_FROM="VALRYDE <AUTHORIZED_SENDER>"
 
 SMTP_HOST=SMTP_PROVIDER_HOST
 SMTP_PORT=465
-SMTP_SECURE=true
 SMTP_USER=SMTP_USERNAME
-SMTP_PASSWORD=SMTP_SECRET
+SMTP_PASS=SMTP_SECRET
 
 APP_VERIFICATION_URL=FRONTEND_OR_CALLBACK/auth/verify-email
 APP_PASSWORD_RESET_URL=FRONTEND_OR_CALLBACK/auth/reset-password
 APP_EMAIL_CHANGE_URL=FRONTEND_OR_CALLBACK/account/confirm-email-change
 ```
 
-Use `SMTP_PASSWORD`, never `SMTP_PASS`. `SMTP_USER` and `SMTP_PASSWORD` must either both be present or both be absent. Real interactive profiles require both. Keep TLS certificate validation enabled; the adapter does not set a TLS bypass.
+Use the five provider variables above. Port 465 uses implicit TLS; other remote SMTP ports require STARTTLS (default 587). Both credentials are required outside the local Mailpit test profile. When no SMTP configuration is present mail stays disabled; `EMAIL_DELIVERY_MODE=disabled` explicitly overrides provider settings for standby, CI and controlled seeding. TLS certificate validation remains enabled.
 
 ### Controlled Gmail development example
 
 ```dotenv
-EMAIL_DELIVERY_MODE=smtp
-EMAIL_FROM="VALRYDE <AUTHORIZED_GMAIL_ADDRESS>"
+SMTP_FROM="VALRYDE <AUTHORIZED_GMAIL_ADDRESS>"
 SMTP_HOST=smtp.gmail.com
-SMTP_PORT=465
-SMTP_SECURE=true
+SMTP_PORT=587
 SMTP_USER=AUTHORIZED_GMAIL_ADDRESS
-SMTP_PASSWORD=OWNER_CONFIGURED_APP_PASSWORD
+SMTP_PASS=OWNER_CONFIGURED_APP_PASSWORD
 ```
 
 The owner writes the App Password directly to the ignored local `.env`. It must never be pasted into chat, Git, screenshots, test fixtures, Postman files, or command arguments.
@@ -62,14 +58,12 @@ Never modify a live environment merely by merging this documentation. Deployment
 ## 4. Optional Mailpit test override
 
 ```dotenv
-EMAIL_DELIVERY_MODE=smtp
-EMAIL_FROM="VALRYDE <no-reply@valryde.local>"
+SMTP_FROM="VALRYDE <no-reply@valryde.local>"
 SMTP_HOST=127.0.0.1
 SMTP_PORT=1025
-SMTP_SECURE=false
 ```
 
-Remove `SMTP_USER` and `SMTP_PASSWORD` unless the test server explicitly requires them. CI does not configure SMTP and injects test notification services, so routine tests cannot send external email. Do not leave Mailpit active as the normal interactive profile.
+Remove `SMTP_USER` and `SMTP_PASS` unless the test server explicitly requires them. CI does not configure SMTP and injects test notification services, so routine tests cannot send external email. Do not leave Mailpit active as the normal interactive profile.
 
 ## 5. Frontend callback decision
 

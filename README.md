@@ -94,7 +94,7 @@ The health endpoint is `GET /api/health`. Interactive OpenAPI documentation is a
 
 ### Email delivery
 
-Local development, preview/staging, and production all use the same provider-neutral SMTP implementation. Configure an authorized sender, provider host/port/TLS mode, credentials, and reachable application links through environment variables. See [Unified email delivery environments](docs/integration/AGENT_A_UNIFIED_EMAIL_DELIVERY.md) for the environment matrix, Gmail development example, frontend callback decision, seed exception, and validation gates.
+Local development, preview/staging, and production all use the same provider-neutral SMTP implementation. Configure an authorized sender, provider host/port (TLS inferred), credentials, and reachable application links through environment variables. See [Unified email delivery environments](docs/integration/AGENT_A_UNIFIED_EMAIL_DELIVERY.md) for the environment matrix, Gmail development example, frontend callback decision, seed exception, and validation gates.
 
 Do not commit `.env`, provider credentials, App Passwords, or challenge tokens. Preview and production must use separate secrets, databases, sender configuration, and public HTTPS callback URLs.
 
@@ -110,7 +110,7 @@ docker compose -f compose.mailpit.yaml up -d
 
 On Windows without Docker, install the official package with `winget install --id axllent.mailpit --exact`, open a new terminal, and run `mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025`.
 
-Temporarily override the SMTP host with `127.0.0.1`, port `1025`, and `SMTP_SECURE=false`; remove `SMTP_USER` and `SMTP_PASSWORD` unless the test server requires authentication. Captured messages are visible at `http://127.0.0.1:8025`. Restore the real SMTP profile before interactive development resumes.
+Temporarily override the SMTP host with `127.0.0.1`, port `1025`; remove `SMTP_USER` and `SMTP_PASS` unless the test server requires authentication. Captured messages are visible at `http://127.0.0.1:8025`. Restore the real SMTP profile before interactive development resumes.
 
 Real SMTP credentials must be supplied only through the local ignored environment or deployment secret store. Never place credentials or authentication challenge tokens in source files, logs, documentation, Postman assets, screenshots, or command arguments.
 

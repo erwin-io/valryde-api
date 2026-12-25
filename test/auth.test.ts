@@ -130,7 +130,7 @@ describe('authentication and RBAC', () => {
     app = await buildApp({ config: { ...config, email: {
       deliveryMode: 'smtp', from: 'fixture@example.test', verificationOrigin: 'https://fixture.example.test/verify',
       passwordResetOrigin: 'https://fixture.example.test/reset', emailChangeOrigin: 'https://fixture.example.test/confirm',
-      smtp: { host: 'unused.invalid', port: 465, secure: true },
+      smtp: { host: 'unused.invalid', port: 465, secure: true, requireTLS: false },
     } }, repository, notificationService: notifications, googleIdentityService: googleIdentity, logger: false });
   }
 

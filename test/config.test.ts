@@ -34,8 +34,7 @@ describe('CORS_ORIGINS', () => {
 
 const emailBase = {
   ...base,
-  EMAIL_DELIVERY_MODE: 'smtp',
-  EMAIL_FROM: 'VALRYDE <sender@example.com>',
+  SMTP_FROM: 'VALRYDE <sender@example.com>',
   APP_VERIFICATION_URL: 'https://app.example.com/auth/verify-email',
   APP_PASSWORD_RESET_URL: 'https://app.example.com/auth/reset-password',
   APP_EMAIL_CHANGE_URL: 'https://app.example.com/account/confirm-email-change',
@@ -47,9 +46,8 @@ describe('SMTP configuration profiles', () => {
       ...emailBase,
       SMTP_HOST: 'smtp.example.com',
       SMTP_PORT: '465',
-      SMTP_SECURE: 'true',
       SMTP_USER: 'sender@example.com',
-      SMTP_PASSWORD: 'runtime-secret-not-used-by-this-test',
+      SMTP_PASS: 'runtime-secret-not-used-by-this-test',
     });
 
     expect(config.email).toEqual({
@@ -62,10 +60,43 @@ describe('SMTP configuration profiles', () => {
         host: 'smtp.example.com',
         port: 465,
         secure: true,
+        requireTLS: false,
         user: 'sender@example.com',
         password: 'runtime-secret-not-used-by-this-test',
       },
     });
+  });
+
+  it('infers required STARTTLS on the default Gmail port without an explicit delivery mode', () => {
+    expect(loadConfig({
+      ...emailBase, SMTP_HOST: 'smtp.gmail.com', SMTP_USER: 'sender@example.com',
+      SMTP_PASS: 'fixture-only', NODE_ENV: 'production',
+    }).email).toMatchObject({
+      deliveryMode: 'smtp', smtp: { host: 'smtp.gmail.com', port: 587, secure: false, requireTLS: true },
+    });
+  });
+
+  it('keeps the explicit disabled override and an empty configuration inactive', () => {
+    expect(loadConfig(base).email).toEqual({ deliveryMode: 'disabled' });
+    expect(loadConfig({ ...emailBase, SMTP_HOST: 'smtp.gmail.com', EMAIL_DELIVERY_MODE: 'disabled' }).email)
+      .toEqual({ deliveryMode: 'disabled' });
+  });
+
+  it('rejects a remote SMTP host without credentials and partial provider configuration', () => {
+    expect(() => loadConfig({ ...emailBase, SMTP_HOST: 'smtp.gmail.com' }))
+      .toThrow('SMTP_USER and SMTP_PASS are required for authenticated SMTP');
+    expect(() => loadConfig({ ...base, SMTP_USER: 'sender@example.com' }))
+      .toThrow('SMTP_HOST is required');
+  });
+
+  it('does not allow production to use the unauthenticated local Mailpit exception', () => {
+    expect(() => loadConfig({ ...emailBase, NODE_ENV: 'production', SMTP_HOST: '127.0.0.1', SMTP_PORT: '1025' }))
+      .toThrow('SMTP_USER and SMTP_PASS are required for authenticated SMTP');
+  });
+
+  it('rejects ports outside the TCP range', () => {
+    expect(() => loadConfig({ ...emailBase, SMTP_HOST: 'smtp.gmail.com', SMTP_PORT: '65536' }))
+      .toThrow('SMTP_PORT must be at most 65535');
   });
 
   it('keeps an unauthenticated Mailpit profile available for integration tests', () => {
@@ -73,18 +104,17 @@ describe('SMTP configuration profiles', () => {
       ...emailBase,
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: '1025',
-      SMTP_SECURE: 'false',
     });
 
     expect(config.email).toMatchObject({
       deliveryMode: 'smtp',
-      smtp: { host: '127.0.0.1', port: 1025, secure: false },
+      smtp: { host: '127.0.0.1', port: 1025, secure: false, requireTLS: false },
     });
   });
 
   it.each([
     { SMTP_USER: 'sender@example.com' },
-    { SMTP_PASSWORD: 'runtime-secret-not-used-by-this-test' },
+    { SMTP_PASS: 'runtime-secret-not-used-by-this-test' },
   ])('rejects incomplete SMTP authentication configuration', (partialAuth) => {
     expect(() =>
       loadConfig({
@@ -92,12 +122,12 @@ describe('SMTP configuration profiles', () => {
         SMTP_HOST: 'smtp.example.com',
         ...partialAuth,
       }),
-    ).toThrow('SMTP_USER and SMTP_PASSWORD must either both be set or both be omitted');
+    ).toThrow('SMTP_USER and SMTP_PASS must either both be set or both be omitted');
   });
 });
 
 describe('Email callback URLs', () => {
-  const smtp = { ...emailBase, SMTP_HOST: '127.0.0.1' };
+  const smtp = { ...emailBase, SMTP_HOST: 'smtp.gmail.com', SMTP_USER: 'sender@example.com', SMTP_PASS: 'fixture-only' };
 
   it('rejects plain http callbacks in production', () => {
     expect(() =>

@@ -67,11 +67,11 @@ describe('native Android association metadata', () => {
 
 describe('explicit native email client activation', () => {
   const smtp = {
-    ...base, EMAIL_DELIVERY_MODE:'smtp', EMAIL_FROM:'fixture@example.test',
+    ...base, EMAIL_DELIVERY_MODE:'smtp', SMTP_FROM:'fixture@example.test',
     APP_VERIFICATION_URL:'https://legacy.example.test/auth/verify-email',
     APP_PASSWORD_RESET_URL:'https://legacy.example.test/auth/reset-password',
     APP_EMAIL_CHANGE_URL:'https://legacy.example.test/account/confirm-email-change',
-    SMTP_HOST:'unused.example.test',
+    SMTP_HOST:'unused.example.test', SMTP_USER:'fixture@example.test', SMTP_PASS:'fixture-not-a-secret',
   };
   const enabled = {...smtp, COMMUTER_ANDROID_SIGNING_SHA256:hex, COMMUTER_NATIVE_EMAIL_LINKS:'true'};
   it('requires independently enabled SMTP and certificate gate, not just metadata', async () => {

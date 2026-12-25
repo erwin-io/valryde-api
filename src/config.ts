@@ -46,6 +46,7 @@ export type EmailConfig =
         host: string;
         port: number;
         secure: boolean;
+        requireTLS: boolean;
         user?: string;
         password?: string;
       };
@@ -171,31 +172,40 @@ function geocoderConfig(source: NodeJS.ProcessEnv, env: Environment): GeocoderCo
 }
 
 function emailConfig(source: NodeJS.ProcessEnv, env: Environment): EmailConfig {
-  const mode = source.EMAIL_DELIVERY_MODE ?? 'disabled';
+  // The explicit disabled override keeps seeding and CI from sending mail.
+  const mode = source.EMAIL_DELIVERY_MODE;
   if (mode === 'disabled') return { deliveryMode: 'disabled' };
-  if (mode !== 'smtp') throw new Error('EMAIL_DELIVERY_MODE must be disabled or smtp');
+  if (mode !== undefined && mode !== 'smtp') throw new Error('EMAIL_DELIVERY_MODE must be disabled or smtp');
+  const configured = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM']
+    .some((key) => Boolean(source[key]?.trim()));
+  if (mode === undefined && !configured) return { deliveryMode: 'disabled' };
 
-  const from = required(source, 'EMAIL_FROM');
-  const verificationOrigin = webUrl(required(source, 'APP_VERIFICATION_URL'), 'APP_VERIFICATION_URL', env);
-  const passwordResetOrigin = webUrl(required(source, 'APP_PASSWORD_RESET_URL'), 'APP_PASSWORD_RESET_URL', env);
-  const emailChangeOrigin = webUrl(required(source, 'APP_EMAIL_CHANGE_URL'), 'APP_EMAIL_CHANGE_URL', env);
   const host = required(source, 'SMTP_HOST');
+  const port = integer('SMTP_PORT', source.SMTP_PORT, 587);
+  if (port > 65535) throw new Error('SMTP_PORT must be at most 65535');
+  const secure = port === 465;
+  const localMailpit = env !== 'production' && port === 1025
+    && ['127.0.0.1', 'localhost', '::1'].includes(host.toLowerCase());
   const user = source.SMTP_USER?.trim() || undefined;
-  const password = source.SMTP_PASSWORD || undefined;
+  const password = source.SMTP_PASS || undefined;
   if ((user === undefined) !== (password === undefined)) {
-    throw new Error('SMTP_USER and SMTP_PASSWORD must either both be set or both be omitted');
+    throw new Error('SMTP_USER and SMTP_PASS must either both be set or both be omitted');
+  }
+  if (!localMailpit && user === undefined) {
+    throw new Error('SMTP_USER and SMTP_PASS are required for authenticated SMTP');
   }
 
   return {
     deliveryMode: 'smtp',
-    from,
-    verificationOrigin,
-    passwordResetOrigin,
-    emailChangeOrigin,
+    from: required(source, 'SMTP_FROM'),
+    verificationOrigin: webUrl(required(source, 'APP_VERIFICATION_URL'), 'APP_VERIFICATION_URL', env),
+    passwordResetOrigin: webUrl(required(source, 'APP_PASSWORD_RESET_URL'), 'APP_PASSWORD_RESET_URL', env),
+    emailChangeOrigin: webUrl(required(source, 'APP_EMAIL_CHANGE_URL'), 'APP_EMAIL_CHANGE_URL', env),
     smtp: {
       host,
-      port: integer('SMTP_PORT', source.SMTP_PORT, 1025),
-      secure: source.SMTP_SECURE === 'true',
+      port,
+      secure,
+      requireTLS: !secure && !localMailpit,
       ...(user === undefined ? {} : { user, password: password as string }),
     },
   };
@@ -203,7 +213,7 @@ function emailConfig(source: NodeJS.ProcessEnv, env: Environment): EmailConfig {
 
 function required(source: NodeJS.ProcessEnv, name: string): string {
   const value = source[name]?.trim();
-  if (!value) throw new Error(`${name} is required when EMAIL_DELIVERY_MODE=smtp`);
+  if (!value) throw new Error(`${name} is required when SMTP is configured`);
   return value;
 }
 

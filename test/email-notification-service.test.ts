@@ -10,7 +10,7 @@ const config: Extract<EmailConfig, { deliveryMode: 'smtp' }> = {
   verificationOrigin: 'http://localhost:4200/auth/verify-email',
   passwordResetOrigin: 'http://localhost:4200/auth/reset-password',
   emailChangeOrigin: 'http://localhost:4200/account/confirm-email-change',
-  smtp: { host: '127.0.0.1', port: 1025, secure: false },
+  smtp: { host: '127.0.0.1', port: 1025, secure: false, requireTLS: false },
 };
 
 class CaptureEmail implements EmailService {
