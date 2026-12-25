@@ -1,5 +1,6 @@
 import argon2 from 'argon2';
 import type pg from 'pg';
+import { isValidNewPassword, PASSWORD_LENGTH_DESCRIPTION } from '../lib/password-policy.js';
 
 import {
   developmentFixtureManifest,
@@ -141,8 +142,8 @@ export async function seedDevelopmentFixtures(
   if (options.confirmation !== 'SEED_VALRYDE_DEVELOPMENT_FIXTURES') {
     throw new Error('DEV_FIXTURE_CONFIRM must equal SEED_VALRYDE_DEVELOPMENT_FIXTURES');
   }
-  if (options.password === undefined || options.password.length < 12 || options.password.length > 128) {
-    throw new Error('DEV_FIXTURE_PASSWORD must contain 12 to 128 characters');
+  if (options.password === undefined || !isValidNewPassword(options.password)) {
+    throw new Error(`DEV_FIXTURE_PASSWORD must contain ${PASSWORD_LENGTH_DESCRIPTION}`);
   }
   const boundary = await inspectDevelopmentDatabase(pool, options);
   const manifest = options.manifest ?? developmentFixtureManifest;

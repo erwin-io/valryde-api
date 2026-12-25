@@ -1,4 +1,5 @@
 import { Type } from 'typebox';
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '../lib/password-policy.js';
 
 export const RoleSchema = Type.Union([
   Type.Literal('COMMUTER'),
@@ -20,7 +21,8 @@ export const EmailSchema = Type.String({
   examples: ['driver@example.com'],
 });
 
-export const PasswordSchema = Type.String({ minLength: 12, maxLength: 128 });
+export const PasswordSchema = Type.String({ minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH });
+export const ExistingPasswordSchema = Type.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH });
 export const TokenSchema = Type.String({ minLength: 20, maxLength: 512 });
 
 export const UserSchema = Type.Object({

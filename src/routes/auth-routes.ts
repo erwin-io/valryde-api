@@ -11,6 +11,7 @@ import {
   ErrorSchema,
   MessageSchema,
   PasswordSchema,
+  ExistingPasswordSchema,
   SelfRegistrationRoleSchema,
   TokenSchema,
   UserSchema,
@@ -21,9 +22,6 @@ export interface AuthRoutesOptions {
   authService: AuthService;
   repository: IdentityRepository;
 }
-
-// Login must accept existing verified Admin demo credentials; creation/reset policy stays unchanged.
-const LoginPasswordSchema = Type.String({ minLength: 8, maxLength: 128 });
 
 const AuthTokensSchema = Type.Object({
   accessToken: Type.String(),
@@ -128,7 +126,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         summary: 'Sign in with email and password',
         description: 'Public login for a verified, active account. Returns JWT access and rotating refresh tokens.',
         body: Type.Object(
-          { email: EmailSchema, password: LoginPasswordSchema },
+          { email: EmailSchema, password: ExistingPasswordSchema },
           { additionalProperties: false },
         ),
         response: { 200: AuthTokensSchema, ...errorResponses },
@@ -294,10 +292,10 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         tags: [OpenApiTags.accounts],
         operationId: 'changeCurrentUserPassword',
         summary: 'Change the current user password',
-        description: 'Authenticated endpoint requiring the current password; Admin passwords require 8–128 characters, other roles 12–128. Prior sessions are invalidated.',
+        description: 'Authenticated endpoint requiring the current password; new passwords require 8–128 characters for every role. Prior sessions are invalidated.',
         security: [{ bearerAuth: [] }],
         body: Type.Object(
-          { currentPassword: LoginPasswordSchema, newPassword: LoginPasswordSchema },
+          { currentPassword: ExistingPasswordSchema, newPassword: PasswordSchema },
           { additionalProperties: false },
         ),
         response: { 204: Type.Null(), ...errorResponses },
@@ -324,7 +322,7 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (instance
         summary: 'Request an email-address change',
         description: 'Authenticated endpoint that sends verification for a new email address before applying it. ADMIN requires currentPassword and configured email delivery; other roles retain their existing contract.',
         security: [{ bearerAuth: [] }],
-        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema, currentPassword: Type.Optional(LoginPasswordSchema) }, { additionalProperties: false }),
+        body: Type.Object({ email: EmailSchema, client: AuthEmailClientSchema, currentPassword: Type.Optional(ExistingPasswordSchema) }, { additionalProperties: false }),
         response: { 202: MessageSchema, ...errorResponses, 503: ErrorSchema },
       },
     },

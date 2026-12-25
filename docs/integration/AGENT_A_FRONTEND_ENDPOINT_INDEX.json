@@ -36,7 +36,7 @@
       ],
       "pathParams": [],
       "query": [],
-      "body": "email: string (len 3–254); password: string (len 12–128); displayName: string (len 1–120); role: COMMUTER/DRIVER/OPERATOR",
+      "body": "email: string (len 3–254); password: string (len 8–128); displayName: string (len 1–120); role: COMMUTER/DRIVER/OPERATOR",
       "success": [
         "201 {user, message}"
       ],
@@ -120,7 +120,7 @@
       ],
       "pathParams": [],
       "query": [],
-      "body": "email: string (len 3–254); password: string (len 12–128)",
+      "body": "email: string (len 3–254); password: string (len 1–128)",
       "success": [
         "200 {accessToken, refreshToken, accessTokenExpiresIn, refreshTokenExpiresAt, user}"
       ],
@@ -260,7 +260,7 @@
       ],
       "pathParams": [],
       "query": [],
-      "body": "token: string (len 20–512); password: string (len 12–128)",
+      "body": "token: string (len 20–512); password: string (len 8–128)",
       "success": [
         "204 no body"
       ],
@@ -344,7 +344,7 @@
       ],
       "pathParams": [],
       "query": [],
-      "body": "currentPassword: string (len 12–128); newPassword: string (len 12–128)",
+      "body": "currentPassword: string (len 1–128); newPassword: string (len 8–128)",
       "success": [
         "204 no body"
       ],

@@ -20,15 +20,15 @@ describe('administrator provisioning', () => {
   beforeEach(async () => {
     repository = new MemoryIdentityRepository();
     app = await buildApp({ config, repository, logger: false });
-    const actor = await repository.createUser({ email: 'existing-admin@example.test', passwordHash: await argon2.hash('87654321'), displayName: 'Existing', role: 'COMMUTER', emailVerifiedAt: new Date() });
+    const actor = await repository.createUser({ email: 'existing-admin@example.test', passwordHash: await argon2.hash('8765432'), displayName: 'Existing', role: 'COMMUTER', emailVerifiedAt: new Date() });
     actorId = actor.id;
     await repository.addRole(actor.id, 'ADMIN');
-    const login = await app.inject({method:'POST',url:'/api/auth/login',payload:{email:actor.email,password:'87654321'}});
+    const login = await app.inject({method:'POST',url:'/api/auth/login',payload:{email:actor.email,password:'8765432'}});
     expect(login.statusCode).toBe(200);
     adminHeaders = { authorization: `Bearer ${login.json<{accessToken:string}>().accessToken}` };
   });
   afterEach(async () => app.close());
-  const payload = () => ({ email:'NEW-ADMIN@example.test', displayName:' New Admin ', password:'12345678', currentPassword:'87654321' });
+  const payload = () => ({ email:'NEW-ADMIN@example.test', displayName:' New Admin ', password:'12345678', currentPassword:'8765432' });
   const create = (headers:Record<string,string>, data:object = payload()) => app.inject({method:'POST',url:'/api/admin/users/administrators',headers,payload:data});
 
   it('requires an authorized admin and never permits public self-registration as admin', async () => {

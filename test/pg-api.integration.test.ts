@@ -109,12 +109,16 @@ describeDatabase('Fastify API with PostgreSQL', () => {
 
   it('runs registration, verification, login, profile, and RBAC through dbo', async () => {
     const email = `api-driver-${randomUUID()}@example.com`;
+    expect((await app.inject({
+      method: 'POST', url: '/api/auth/register',
+      payload: { email, password: '1234567', displayName: 'PostgreSQL Driver', role: 'DRIVER' },
+    })).statusCode).toBe(400);
     const registration = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
       payload: {
         email,
-        password: 'correct-horse-battery-staple',
+        password: '12345678',
         displayName: 'PostgreSQL Driver',
         role: 'DRIVER',
       },
@@ -140,7 +144,7 @@ describeDatabase('Fastify API with PostgreSQL', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email, password: 'correct-horse-battery-staple' },
+      payload: { email, password: '12345678' },
     });
     expect(login.statusCode).toBe(200);
     const accessToken = login.json<{ accessToken: string }>().accessToken;

@@ -7,6 +7,7 @@ import type { ChallengeType, SelfRegistrationRole, User } from '../domain/identi
 import { toPublicUser } from '../domain/identity.js';
 import { ApiError } from '../lib/api-error.js';
 import { randomToken, tokenHash } from '../lib/crypto.js';
+import { isValidNewPassword, PASSWORD_LENGTH_DESCRIPTION } from '../lib/password-policy.js';
 import type { IdentityRepository } from '../repositories/identity-repository.js';
 import type { GoogleIdentityService } from './google-identity-service.js';
 import { DisabledNotificationService, type NotificationService, type AuthEmailClient } from './notification-service.js';
@@ -205,7 +206,7 @@ export class AuthService {
   }
 
   async changePassword(user: User, currentPassword: string, newPassword: string): Promise<void> {
-    validatePassword(newPassword, user.roles.includes('ADMIN') ? 8 : 12);
+    validatePassword(newPassword);
     if (user.passwordHash === null || !(await argon2.verify(user.passwordHash, currentPassword))) {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Current password is incorrect');
     }
@@ -394,8 +395,8 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function validatePassword(password: string, minimum = 12): void {
-  if (password.length < minimum || password.length > 128) {
-    throw new ApiError(400, 'VALIDATION_ERROR', `Password must contain ${minimum} to 128 characters`);
+function validatePassword(password: string): void {
+  if (!isValidNewPassword(password)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `Password must contain ${PASSWORD_LENGTH_DESCRIPTION}`);
   }
 }

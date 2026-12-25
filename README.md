@@ -160,7 +160,7 @@ The automated suite removes all generated test entities, including audit records
 - Public registration permits only Commuter, Driver, and Operator roles. Admin creation is an internal operational process.
 - Client-supplied role or ownership identifiers never replace server-side authorization checks.
 - Access tokens are rejected when a user is disabled, unverified, missing, or has a newer credentials version.
-- Password reset, password change, verified email change, and account disablement revoke refresh sessions.
+- New human-account passwords use the same 8–128-character length-only policy for all four roles; prior passwords remain valid for login and current-password proof. Password reset, password change, verified email change, and account disablement revoke refresh sessions.
 - Google sign-in uses Google's verified `sub` as the provider identifier and validates the configured audience.
 - Logs redact authorization headers, cookies, passwords, refresh tokens, Google tokens, and challenge tokens.
 - The API never returns raw Traccar credentials, SIM credentials, password hashes, or challenge hashes.

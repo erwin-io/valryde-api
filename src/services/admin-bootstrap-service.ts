@@ -1,5 +1,6 @@
 import argon2 from 'argon2';
 import type pg from 'pg';
+import { isValidNewPassword, PASSWORD_LENGTH_DESCRIPTION } from '../lib/password-policy.js';
 
 export interface AdminBootstrapInput {
   email: string;
@@ -150,7 +151,7 @@ function validateInput(
   if (displayName.length < 1 || displayName.length > 120) {
     throw new Error('ADMIN_BOOTSTRAP_DISPLAY_NAME must contain 1 to 120 characters');
   }
-  if (password.length < 8 || password.length > 128) {
-    throw new Error('ADMIN_BOOTSTRAP_PASSWORD must contain 8 to 128 characters');
+  if (!isValidNewPassword(password)) {
+    throw new Error(`ADMIN_BOOTSTRAP_PASSWORD must contain ${PASSWORD_LENGTH_DESCRIPTION}`);
   }
 }

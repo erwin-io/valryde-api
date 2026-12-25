@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const origin = process.env.ADMIN_SMOKE_ORIGIN ?? 'http://127.0.0.1:4200';
 const password = process.env.DEV_FIXTURE_PASSWORD;
-if (!password || password.length < 12 || new URL(origin).hostname !== '127.0.0.1') {
+if (!password || Array.from(password).length > 128 || new URL(origin).hostname !== '127.0.0.1') {
   throw new Error('Use a loopback Admin server and a disposable fixture password.');
 }
 const browserProfile = await mkdtemp(join(tmpdir(), 'valryde-admin-smoke-'));

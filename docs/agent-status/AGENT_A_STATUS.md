@@ -138,6 +138,24 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### Unified human-account password minimum (candidate)
+
+- All four VALRYDE roles now share a length-only 8–128-character new-password policy
+  for registration, verified Admin provisioning/bootstrap, password change/reset
+  and development fixtures. Existing credentials (sign-in and current-password
+  proof) remain accepted from 1–128 characters, with no new-password complexity
+  policy applied to verification. The length limit matches JSON Schema's Unicode
+  code-point count; credential text is neither trimmed nor normalized.
+- The current-password proof, Argon2id hashing, email challenge security, role
+  restrictions, token/session revocation and rate limits are unchanged. Infrastructure
+  credentials, JWT signing secrets, database passwords and machine-to-machine
+  tokens are outside the human account policy.
+- New boundary tests exercise all four roles, reject seven/129-character new
+  credentials, accept eight-character numeric-only or lowercase credentials,
+  preserve recovery tokens after invalid-length submissions, and retain legacy
+  short-password sign-in/proof. No schema migration or dependency change.
+
+
 ### Operating plans — route details rework (2026-12-25, candidate)
 
 - Introduces migration 015, static approved operating-plan snapshots, stable direction slots,

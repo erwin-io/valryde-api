@@ -7,7 +7,7 @@ import { toPublicUser } from '../domain/identity.js';
 import { ApiError } from '../lib/api-error.js';
 import { OpenApiTags } from '../openapi.js';
 import type { IdentityRepository } from '../repositories/identity-repository.js';
-import { EmailSchema, ErrorSchema, RoleSchema, UserSchema } from '../schemas/common.js';
+import { EmailSchema, ErrorSchema, ExistingPasswordSchema, PasswordSchema, RoleSchema, UserSchema } from '../schemas/common.js';
 
 export interface AdminUserRoutesOptions {
   repository: IdentityRepository;
@@ -40,8 +40,8 @@ export const adminUserRoutes: FastifyPluginAsync<AdminUserRoutesOptions> = async
         body: Type.Object({
           email: EmailSchema,
           displayName: Type.String({ minLength: 1, maxLength: 120, pattern: '\\S' }),
-          password: Type.String({ minLength: 8, maxLength: 128 }),
-          currentPassword: Type.String({ minLength: 8, maxLength: 128 }),
+          password: PasswordSchema,
+          currentPassword: ExistingPasswordSchema,
         }, { additionalProperties: false }),
         response: {
           201: Type.Object({ user: UserSchema }),

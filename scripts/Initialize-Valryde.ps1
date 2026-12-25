@@ -137,9 +137,7 @@ function Invoke-BootstrapAdmin {
     Write-Host ('Admin email: {0}' -f $AdminEmail)
     Write-Host ('Editable local Admin settings: {0}' -f $settings.FilePath)
     $settings.Data.AdminPassword = $null
-    if ($AdminPassword.Length -lt 8 -or $AdminPassword.Length -gt 128) {
-        throw 'Admin password must contain 8 to 128 characters.'
-    }
+    # The CLI validates the shared human-account password policy before connecting to PostgreSQL.
     if ($Confirmation -cne 'CREATE_FIRST_ADMIN') { throw 'Admin bootstrap cancelled.' }
 
     $randomBytes = New-Object byte[] 32

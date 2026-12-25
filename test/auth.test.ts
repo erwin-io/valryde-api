@@ -113,16 +113,79 @@ describe('authentication and RBAC', () => {
     expect((await app.inject({method:'POST',url:'/api/auth/login',payload:{email:user.email,password:'12345678'}})).statusCode).toBe(200);
   });
 
-  it('retains the twelve-character change-password minimum for non-Admin accounts', async () => {
-    const user = await repository.createUser({
-      email:'commuter-length@example.test', passwordHash:await argon2.hash('current-password'),
-      displayName:'Commuter', role:'COMMUTER', emailVerifiedAt:new Date(),
+  it.each(['COMMUTER', 'DRIVER', 'OPERATOR'] as const)(
+    '%s accepts eight-character registration, change and recovery, rejects seven or 129',
+    async (role) => {
+      const email = `${role.toLowerCase()}-password-policy@example.test`;
+      const data = { email, displayName: 'Password fixture', role };
+      const register = (password: string) => app.inject({
+        method: 'POST', url: '/api/auth/register', payload: { ...data, password },
+      });
+      expect((await register('1234567')).statusCode).toBe(400);
+      expect((await register('x'.repeat(129))).statusCode).toBe(400);
+      expect(await repository.findUserByEmail(email)).toBeNull();
+      expect((await register('12345678')).statusCode).toBe(201);
+      const verification = notifications.sent.find(item => item.type === 'VERIFY_EMAIL');
+      expect(verification).toBeDefined();
+      expect((await app.inject({
+        method: 'POST', url: '/api/auth/verify-email', payload: { token: verification!.token },
+      })).statusCode).toBe(200);
+      const login = (password: string) => app.inject({
+        method: 'POST', url: '/api/auth/login', payload: { email, password },
+      });
+      const signedIn = await login('12345678');
+      expect(signedIn.statusCode).toBe(200);
+      const tokens = signedIn.json<{ accessToken: string; refreshToken: string }>();
+      const headers = { authorization: `Bearer ${tokens.accessToken}` };
+      const change = (currentPassword: string, newPassword: string) => app.inject({
+        method: 'POST', url: '/api/auth/me/change-password', headers, payload: { currentPassword, newPassword },
+      });
+      expect((await change('12345678', '1234567')).statusCode).toBe(400);
+      expect((await change('12345678', 'x'.repeat(129))).statusCode).toBe(400);
+      expect((await change('wrong', 'abcdefgh')).statusCode).toBe(401);
+      expect((await change('12345678', 'abcdefgh')).statusCode).toBe(204);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: tokens.refreshToken } })).statusCode).toBe(401);
+      expect((await login('abcdefgh')).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/forgot-password', payload: { email } })).statusCode).toBe(202);
+      const reset = notifications.sent.find(item => item.type === 'RESET_PASSWORD');
+      expect(reset).toBeDefined();
+      const resetPassword = (password: string) => app.inject({
+        method: 'POST', url: '/api/auth/reset-password', payload: { token: reset!.token, password },
+      });
+      expect((await resetPassword('1234567')).statusCode).toBe(400);
+      expect((await resetPassword('x'.repeat(129))).statusCode).toBe(400);
+      expect((await resetPassword('87654321')).statusCode).toBe(204);
+      expect((await resetPassword('23456789')).statusCode).toBe(400);
+      expect((await login('87654321')).statusCode).toBe(200);
+    },
+  );
+
+  it('allows Admin recovery with eight characters; short attempts do not consume the challenge', async () => {
+    const { user, tokens } = await adminLogin();
+    expect((await app.inject({ method: 'POST', url: '/api/auth/forgot-password', payload: { email: user.email } })).statusCode).toBe(202);
+    const reset = notifications.sent.find(item => item.type === 'RESET_PASSWORD');
+    expect(reset).toBeDefined();
+    const recover = (password: string) => app.inject({
+      method: 'POST', url: '/api/auth/reset-password', payload: { token: reset!.token, password },
     });
-    const login = await app.inject({method:'POST',url:'/api/auth/login',payload:{email:user.email,password:'current-password'}});
-    const headers = {authorization:`Bearer ${login.json<{accessToken:string}>().accessToken}`};
-    const response = await app.inject({method:'POST',url:'/api/auth/me/change-password',headers,
-      payload:{currentPassword:'current-password',newPassword:'12345678'}});
-    expect(response.statusCode).toBe(400);
+    expect((await recover('1234567')).statusCode).toBe(400);
+    expect((await recover('x'.repeat(129))).statusCode).toBe(400);
+    expect((await recover('87654321')).statusCode).toBe(204);
+    expect((await recover('23456789')).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: tokens.refreshToken } })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: user.email, password: '87654321' } })).statusCode).toBe(200);
+  });
+
+  it('does not lock out existing short credentials or impose the new minimum on current-password proof', async () => {
+    const user = await repository.createUser({
+      email: 'legacy-credential@example.test', passwordHash: await argon2.hash('old1234'),
+      displayName: 'Legacy', role: 'COMMUTER', emailVerifiedAt: new Date(),
+    });
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: user.email, password: 'old1234' } });
+    expect(login.statusCode).toBe(200);
+    const headers = { authorization: `Bearer ${login.json<{ accessToken: string }>().accessToken}` };
+    expect((await app.inject({ method: 'POST', url: '/api/auth/me/change-password', headers, payload: { currentPassword: 'old1234', newPassword: '12345678' } })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: user.email, password: '12345678' } })).statusCode).toBe(200);
   });
 
   async function enableCapturedEmail() {

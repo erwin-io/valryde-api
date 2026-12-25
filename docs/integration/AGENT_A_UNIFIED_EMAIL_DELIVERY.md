@@ -85,7 +85,7 @@ The only non-test account seeder is `npm run admin:bootstrap`.
 
 - It calls `bootstrapFirstAdmin()` directly; it does not call `AuthService.register()` or any notification service.
 - It inserts one verified, active Admin because public Admin registration is forbidden.
-- It requires `ADMIN_BOOTSTRAP_CONFIRM=CREATE_FIRST_ADMIN` and an owner-supplied 12–128 character password.
+- It requires `ADMIN_BOOTSTRAP_CONFIRM=CREATE_FIRST_ADMIN` and an owner-supplied 8–128 character password.
 - It hashes the password with Argon2id.
 - It records `ADMIN_BOOTSTRAPPED` with `{ "source": "INTERNAL_CLI" }` in `audit_logs`.
 - It refuses a second Admin or promotion of an existing non-Admin account.
