@@ -18,6 +18,8 @@ import { loadConfig, type AppConfig } from './config.js';
 import { createPool } from './db/pool.js';
 import { ApiError } from './lib/api-error.js';
 import { randomToken } from './lib/crypto.js';
+import { AUTH_CALLBACK_PATHS } from './lib/auth-email-links.js';
+import { registerAuthEmailCallbacks } from './routes/auth-email-callbacks.js';
 import { OpenApiTags, openApiTagDefinitions } from './openapi.js';
 import { authorizationPlugin } from './plugins/authorization.js';
 import type { IdentityRepository } from './repositories/identity-repository.js';
@@ -74,7 +76,7 @@ export interface BuildAppOptions {
 }
 
 // Location queries and native callback challenges must never appear in Fastify request logs.
-const nativeCallbackPaths = ['/auth/verify-email', '/auth/reset-password', '/account/confirm-email-change'];
+const nativeCallbackPaths = Object.values(AUTH_CALLBACK_PATHS);
 const privateQueryPaths = new Set(['/api/places/search', '/api/places/reverse', '/api/transit-routes/discover', '/api/transit-routes/explore', ...nativeCallbackPaths]);
 
 export function requestLogSerializer(request: {
@@ -230,15 +232,8 @@ export async function buildApp(options: BuildAppOptions) {
     }];
   });
 
-  // No public callback UI or token-consuming GET. Avoid Fastify’s default 404 URL echo.
-  // This defense covers application logs/responses only; upstream HTTP platforms may log queries.
-  for (const path of nativeCallbackPaths) {
-    app.get(path, { schema: { hide: true } }, async (_request, reply) => reply
-      .header('Cache-Control', 'no-store')
-      .header('Referrer-Policy', 'no-referrer')
-      .code(404)
-      .send({ error: { code: 'NOT_FOUND', message: 'Not found' } }));
-  }
+  // Lightweight same-origin email callbacks; only explicit POST consumes a challenge.
+  registerAuthEmailCallbacks(app);
 
   app.get('/api/health', {
     schema: {

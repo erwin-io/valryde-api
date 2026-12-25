@@ -1,5 +1,10 @@
 # VALRYDE — Agent A Status
 
+## Hosted email callback activation (2026-12-26, PHT)
+
+- Owner approved enabling SMTP after registration tests revealed the previous standby mode still active. Added minimal role-neutral existing API HTTPS callbacks for verification, reset and email change; explicit same-origin POST, one-time challenges, fragment-only owned links, no-store, no-referrer, CSP nonce, no storage or external dependencies. Native device association gate remains separate.
+- No migration, new service, mobile web deployment, dependency or credential source changes. Production uses configured SMTP; preview stays disabled until its independent callback and database are confirmed. Synthetic API/browser tests do not send external mail.
+
 ## API-only cleanup (2026-12-20 PH time)
 
 Removed the worker startup and worker-only sources/tests from the Fastify API.

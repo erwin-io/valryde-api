@@ -1,6 +1,7 @@
 import type { ChallengeType } from '../domain/identity.js';
 import type { EmailConfig } from '../config.js';
 import type { EmailService } from './email-service.js';
+import { AUTH_CALLBACK_ORIGIN, AUTH_CALLBACK_PATHS, isHostedAuthCallback } from '../lib/auth-email-links.js';
 
 export type AuthEmailClient = 'COMMUTER_NATIVE';
 
@@ -33,11 +34,11 @@ export class EmailNotificationService implements NotificationService {
     const content = challengeContent(notification.type);
     const url = new URL(content.origin(this.config));
     if (notification.client === 'COMMUTER_NATIVE') {
-      // The native URL is a server-owned constant, never a destination supplied by a caller.
-      const path = notification.type === 'VERIFY_EMAIL' ? '/auth/verify-email'
-        : notification.type === 'RESET_PASSWORD' ? '/auth/reset-password'
-        : '/account/confirm-email-change';
-      url.href = 'https://valryde-api.vercel.app' + path;
+      // Native callbacks remain server-owned, never supplied by the caller.
+      url.href = AUTH_CALLBACK_ORIGIN + AUTH_CALLBACK_PATHS[notification.type];
+    }
+    if (notification.client === 'COMMUTER_NATIVE' || isHostedAuthCallback(url, notification.type)) {
+      url.search = '';
       url.hash = new URLSearchParams({ token: notification.token }).toString();
     } else {
       url.searchParams.set('token', notification.token);

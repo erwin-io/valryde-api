@@ -67,7 +67,16 @@ Remove `SMTP_USER` and `SMTP_PASS` unless the test server explicitly requires th
 
 ## 5. Frontend callback decision
 
-The current three `APP_*_URL` values form a single callback set. They cannot independently select Agent C, D, or E per recipient. The safe contract-compatible choice is one role-neutral web callback origin that implements all three routes and then lets the user return to the appropriate app.
+The three `APP_*_URL` values form a single role-neutral callback set. The existing API now implements those three minimal, same-origin browser pages. Production configuration approved by the owner:
+
+```dotenv
+APP_VERIFICATION_URL=https://valryde-api.vercel.app/auth/verify-email
+APP_PASSWORD_RESET_URL=https://valryde-api.vercel.app/auth/reset-password
+APP_EMAIL_CHANGE_URL=https://valryde-api.vercel.app/account/confirm-email-change
+EMAIL_DELIVERY_MODE=smtp
+```
+
+The three exact owned URLs carry the one-time token in the fragment, never the HTTP query. GET/HEAD only renders the page; token exchange is an explicit POST with no third-party resources, nonce CSP, no-store, no-referrer and no browser storage. The native Android activation gate is unchanged. Preview must remain disabled until its own callback and data environment are verified. This is not a public deployment of either mobile app.
 
 Current repository evidence:
 

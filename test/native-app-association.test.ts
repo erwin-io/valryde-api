@@ -56,7 +56,8 @@ describe('native Android association metadata', () => {
       const app = await buildApp({ config: loadConfig(base), repository: new MemoryIdentityRepository() });
       try {
         const response = await app.inject(url);
-        expect(response.statusCode).toBe(404);
+        expect(response.statusCode).toBe(200);
+        expect(response.headers['content-type']).toMatch(/^text\/html/);
         expect(response.body).not.toContain('fixture-challenge');
         expect(response.headers['cache-control']).toBe('no-store');
         expect(response.headers['referrer-policy']).toBe('no-referrer');
@@ -113,8 +114,8 @@ describe('explicit native email client activation', () => {
       expect(verify.search).toBe('');
       const token = new URLSearchParams(verify.hash.slice(1)).get('token');
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      // The HTTP path cannot include the fragment; bare GET denies without consuming.
-      expect((await app.inject(verify.pathname + verify.search)).statusCode).toBe(404);
+      // The HTTP path cannot include the fragment; bare GET renders a safe page without consuming.
+      expect((await app.inject(verify.pathname + verify.search)).statusCode).toBe(200);
       expect((await post('/verify-email',{token})).statusCode).toBe(200);
       const login = await post('/login',{email:body.email,password:body.password});
       expect(login.statusCode).toBe(200);
