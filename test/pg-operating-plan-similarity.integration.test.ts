@@ -69,12 +69,21 @@ describeDatabase('operating plan similarity in disposable PostGIS', () => {
     result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan);
     expect(result.matches).toEqual([]);
   }));
-  it('does not block routes that share an origin and then diverge, or a reversed partial path', async()=>isolated(async db=>{
+  it('does not block routes sharing less than 500m at the origin or a reversed partial path', async()=>isolated(async db=>{
     const r=await route(db);
     await planDirection(db,r.id,r.plan,'Long',straight,'DRAFT');
-    await planDirection(db,r.id,r.plan,'Branch',[[0,0],[1200,0],[1200,1800]],'DRAFT');
+    await planDirection(db,r.id,r.plan,'Branch',[[0,0],[400,0],[400,1800]],'DRAFT');
     await planDirection(db,r.id,r.plan,'Opposite partial',[[1200,0],[0,0]],'DRAFT');
     expect((await evaluateOperatingPlanSimilarity(db,r.id,r.plan)).matches).toEqual([]);
+  }));
+  it('detects a 750m same-direction start even when both long routes diverge after it', async()=>isolated(async db=>{
+    const r=await route(db);
+    await planDirection(db,r.id,r.plan,'Original',[[0,0],[750,0],[6000,0]],'DRAFT');
+    await planDirection(db,r.id,r.plan,'Modified',[[5,0],[250,0],[750,0],[750,1500],[1200,1700],[900,2500]],'DRAFT');
+    const result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan);
+    expect(result.errors).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({kind:'shared-origin',disposition:'error',strong:true});
+    expect(result.matches[0]?.sharedOriginM).toBeGreaterThanOrEqual(500);
   }));
   it('warns for a contained prefix across a different transit code, not an invalid duplicate', async()=>isolated(async db=>{
     const r=await route(db); await planDirection(db,r.id,r.plan,'Unfinished',[[5,0],[1200,0]],'DRAFT');

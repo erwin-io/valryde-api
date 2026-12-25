@@ -38,8 +38,18 @@ describe('operating plan directed overlap classification', () => {
       kind:'contained-origin',disposition:'warning',strong:false,
     });
   });
+  it('blocks a confirmed same-direction common start of at least 500m even when most of either route diverges', () => {
+    const a={...direction(3300),coverage:.23,strongCoverage:.23,prefix:747,strongPrefix:747,terminal:0,strongTerminal:0};
+    const b={...direction(7580),coverage:.1,strongCoverage:.1,prefix:748,strongPrefix:748,terminal:0,strongTerminal:0};
+    const m=metrics({originDistanceM:6,destinationDistanceM:4000,candidate:a,matched:b});
+    expect(classifySimilarity(m)).toMatchObject({kind:'shared-origin',disposition:'error',strong:true,sharedOriginM:747});
+    expect(classifySimilarity({...m,samePlan:false})).toBeNull();
+    expect(classifySimilarity({...m,candidate:{...a,prefix:499,strongPrefix:499},matched:{...b,prefix:499,strongPrefix:499}})).toBeNull();
+    expect(classifySimilarity({...m,candidate:{...a,prefix:500,strongPrefix:500},matched:{...b,prefix:500,strongPrefix:500}})).toMatchObject({kind:'shared-origin',disposition:'error'});
+    expect(classifySimilarity({...m,candidate:{...a,meanStrongPrefixGap:6},matched:{...b,meanStrongPrefixGap:6}})).toMatchObject({kind:'shared-origin',disposition:'warning',strong:false});
+  });
   it('ignores a short common suffix, crossing or nearby origin on a different path', () => {
-    const d={...direction(),coverage:0.125,strongCoverage:0.125,prefix:500,strongPrefix:500,terminal:500,strongTerminal:500};
+    const d={...direction(),coverage:0.125,strongCoverage:0.125,prefix:0,strongPrefix:0,terminal:500,strongTerminal:500};
     expect(classifySimilarity(metrics({candidate:d,matched:d}))).toBeNull();
     expect(classifySimilarity(metrics({candidate:{...direction(),coverage:0,prefix:0,strongPrefix:0,terminal:0},matched:{...direction(),coverage:0,prefix:0,strongPrefix:0,terminal:0}}))).toBeNull();
   });

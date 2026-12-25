@@ -338,6 +338,7 @@ describeDatabase('operating plan approval and effective projection', () => {
     let plan = (await mutation('POST', base, {name:'Incomplete-prefix check',kind:'EVENT',serviceType:'TWO_WAY'},201)).json<Detail>().plan;
     const full = {type:'LineString',coordinates:[[118.50,9.80],[118.57,9.80]]};
     const short = {type:'LineString',coordinates:[[118.50005,9.80],[118.511,9.80]]};
+    const diverged = {type:'LineString',coordinates:[[118.50005,9.80],[118.507,9.80],[118.507,9.82],[118.51,9.83]]};
     const reverse = {...full,coordinates:[...full.coordinates].reverse()};
     plan=(await mutation('POST', `${base}/${plan.id}/directions`, {
       expectedRevision:plan.revision,directionLabel:'Full',originName:'Origin',destinationName:'Terminal',geometry:full,
@@ -350,6 +351,10 @@ describeDatabase('operating plan approval and effective projection', () => {
     },400);
     expect(rejected.json()).toMatchObject({error:{code:'VALIDATION_ERROR',details:{reason:'DIRECTION_OVERLAP'}}});
     expect(rejected.json<{error:{message:string}}>().error.message).toContain('existing direction “Full”');
+    const branchRejected = await mutation('POST', `${base}/${plan.id}/directions`, {
+      expectedRevision:rev,directionLabel:'Diverged',originName:'Origin',destinationName:'Different terminal',geometry:diverged,
+    },400);
+    expect(branchRejected.json()).toMatchObject({error:{details:{reason:'DIRECTION_OVERLAP',matches:[{kind:'shared-origin',strong:true}]}}});
     plan=(await getDetail(plan.id)).plan;
     expect(plan.revision).toBe(rev); expect(plan.directions).toEqual([firstSnapshot]);
     expect((await pool.query<{count:string}>('SELECT count(*)::text AS count FROM route_operating_direction_slots WHERE route_id=$1',[routeId])).rows[0]!.count).toBe(slotCount);
@@ -359,7 +364,7 @@ describeDatabase('operating plan approval and effective projection', () => {
     expect(plan.validation.errors).toEqual([]); expect(plan.validation.canSubmit).toBe(true);
     const ret=plan.directions.find(d=>d.directionLabel==='Reverse')!;
     const edit=await mutation('PATCH',`${base}/${plan.id}/directions/${ret.id}`,{
-      expectedRevision:plan.revision,geometry:short,
+      expectedRevision:plan.revision,geometry:diverged,
     },400);
     expect(edit.json()).toMatchObject({error:{details:{reason:'DIRECTION_OVERLAP'}}});
     const current=(await getDetail(plan.id)).plan;

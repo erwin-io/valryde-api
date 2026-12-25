@@ -371,7 +371,10 @@ export class OperatingPlanService {
     if (conflicts.length) {
       const other = conflicts[0]!;
       const label = other.candidateDirectionId === directionId ? other.matchedDirectionLabel : other.candidateDirectionLabel;
-      invalid(`Cannot save this direction: its path duplicates or substantially overlaps the existing direction “${label}” in the same travel direction. Adjust the route and try again.`, {
+      const overlap = other.kind === 'shared-origin'
+        ? `its starting path overlaps the existing direction “${label}” for approximately ${other.sharedOriginM} m`
+        : `its path duplicates or substantially overlaps the existing direction “${label}”`;
+      invalid(`Cannot save this direction: ${overlap} in the same travel direction. Adjust the route and try again.`, {
         reason: 'DIRECTION_OVERLAP', matches: conflicts,
       });
     }

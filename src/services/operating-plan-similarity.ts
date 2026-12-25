@@ -19,13 +19,14 @@ export const similarityPolicy = {
   minimumTerminalShorterCoverage: 0.80,
   minimumTerminalLongerCoverage: 0.50,
   minimumTerminalM: 1000,
+  minimumSharedOriginM: 500,
   minimumContainedOriginM: 250,
   minimumContainedOriginCoverage: 0.95,
   maxPlanDirections: 20,
   maxExternalPairs: 120,
 } as const;
 
-export type SimilarityKind = 'duplicate' | 'contained-origin' | 'shared-terminal' | 'possible-overlap';
+export type SimilarityKind = 'duplicate' | 'contained-origin' | 'shared-origin' | 'shared-terminal' | 'possible-overlap';
 
 export interface SimilarityMatch {
   kind: SimilarityKind;
@@ -109,6 +110,13 @@ export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch 
   const containedOrigin = originMatches(sharedOriginM);
   const strongContainedOrigin = containedOrigin && sampledAdequately && originMatches(sharedStrongOriginM) &&
     strongGap(a.meanStrongPrefixGap) && strongGap(b.meanStrongPrefixGap);
+  // Inside one operating plan, a sufficiently long same-direction starting
+  // stretch is itself a duplicate even if the later streets/endpoints diverge.
+  // Apply the same conservative geometry confidence used for contained paths.
+  const sharedOrigin = metrics.samePlan && originAligned && sharedOriginM >= p.minimumSharedOriginM;
+  const strongSharedOrigin = sharedOrigin && sampledAdequately &&
+    sharedStrongOriginM >= p.minimumSharedOriginM &&
+    strongGap(a.meanStrongPrefixGap) && strongGap(b.meanStrongPrefixGap);
   const sharedTerminalM = Math.min(a.terminal, b.terminal);
   const sharedStrongTerminalM = Math.min(a.strongTerminal, b.strongTerminal);
   const terminalMatches = (sharedM: number) => endpointAligned && sharedM >= p.minimumTerminalM &&
@@ -127,9 +135,9 @@ export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch 
   // ordered suffix has an uncertain break. Mere origin proximity or crossings do not count.
   const possible = (originAligned || endpointAligned) && Math.min(a.coverage, b.coverage) >= 0.85 &&
     Math.min(a.coverage * a.length, b.coverage * b.length) >= p.minimumTerminalM;
-  if (!duplicate && !containedOrigin && !sharedTerminal && !possible) return null;
-  const kind: SimilarityKind = duplicate ? 'duplicate' : containedOrigin ? 'contained-origin' : sharedTerminal ? 'shared-terminal' : 'possible-overlap';
-  const strong = kind === 'duplicate' ? strongDuplicate : kind === 'contained-origin' ? strongContainedOrigin : kind === 'shared-terminal' ? strongTerminal : false;
+  if (!duplicate && !containedOrigin && !sharedOrigin && !sharedTerminal && !possible) return null;
+  const kind: SimilarityKind = duplicate ? 'duplicate' : containedOrigin ? 'contained-origin' : sharedOrigin ? 'shared-origin' : sharedTerminal ? 'shared-terminal' : 'possible-overlap';
+  const strong = kind === 'duplicate' ? strongDuplicate : kind === 'contained-origin' ? strongContainedOrigin : kind === 'shared-origin' ? strongSharedOrigin : kind === 'shared-terminal' ? strongTerminal : false;
   return {
     kind,
     disposition: metrics.samePlan && strong ? 'error' : 'warning',
@@ -347,7 +355,7 @@ export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, r
     evaluation.matches.push(match);
     const other = match.samePlan ? match.matchedDirectionLabel : `${match.matchedRouteCode ?? 'Other route'} / ${match.matchedDirectionLabel}`;
     const overlap = match.kind === 'duplicate' ? 'matches the same directed road path' :
-      match.kind === 'contained-origin' ? `duplicates the start of the same directed path for approximately ${match.sharedOriginM} m` :
+      (match.kind === 'contained-origin' || match.kind === 'shared-origin') ? `duplicates the start of the same directed path for approximately ${match.sharedOriginM} m` :
       match.kind === 'shared-terminal' ? `shares a directed terminal path of approximately ${match.sharedTerminalM} m` : 'may share a substantial same-direction path';
     const message = `${match.candidateDirectionLabel} ${overlap} with ${other} (${match.candidateCoveragePct}% / ${match.matchedCoveragePct}% ordered coverage).`;
     if (match.disposition === 'error') evaluation.errors.push(message);
