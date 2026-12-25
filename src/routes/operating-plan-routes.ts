@@ -207,7 +207,7 @@ export const operatingPlanRoutes: FastifyPluginAsync<{ service: OperatingPlanSer
         operationId: 'addPlanDirection',
         summary: 'Add draft plan direction',
         description:
-          'Add a direction in a draft, optionally reusing a stable slot. Does not edit live route data.',
+          'Add a direction in a draft, optionally reusing a stable slot. Same-plan duplicate geometry is rejected before saving. Does not edit live route data.',
         params: planParams,
         body: Type.Object(
           {
@@ -234,7 +234,7 @@ export const operatingPlanRoutes: FastifyPluginAsync<{ service: OperatingPlanSer
         ...common,
         operationId: 'editPlanDirection',
         summary: 'Edit a draft plan direction',
-        description: 'Admin-only draft snapshot edit. Approved/live geometry is not modified.',
+        description: 'Admin-only draft snapshot edit. Duplicate geometry is rejected before saving. Approved/live geometry is not modified.',
         params: directionParams,
         body: Type.Object(
           {

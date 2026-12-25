@@ -201,6 +201,7 @@ const similaritySql = `WITH current_plan AS MATERIALIZED (
     a.geometry AS a_geom,b.geometry AS b_geom
   FROM current_plan a JOIN current_plan b ON a.id < b.id
   WHERE ${candidateFilter}
+    AND ($13::uuid IS NULL OR a.id=$13::uuid OR b.id=$13::uuid)
 ), external_shortlist AS MATERIALIZED (
   SELECT a.id AS a_id, b.id AS b_id, a.direction_label AS a_label, b.direction_label AS b_label,
     b.route_id AS b_route_id, tr.route_code::text AS b_route_code, false AS same_plan,
@@ -208,6 +209,7 @@ const similaritySql = `WITH current_plan AS MATERIALIZED (
   FROM current_plan a
   JOIN route_directions b ON b.route_id <> $1 AND b.status='ACTIVE' AND ${candidateFilter}
   JOIN transit_routes tr ON tr.id=b.route_id AND tr.status='ACTIVE'
+  WHERE $13::uuid IS NULL
   -- Most relevant destination/whole duplicates first. Overflow is always explicit.
   ORDER BY ST_Distance(ST_EndPoint(a.geometry)::geography,ST_EndPoint(b.geometry)::geography),
     ST_Distance(ST_StartPoint(a.geometry)::geography,ST_StartPoint(b.geometry)::geography), a.id, b.id
@@ -299,8 +301,9 @@ function directionMetrics(row: MetricsRow): DirectionMetrics {
 }
 
 /** No database writes. The caller must run this on the same transaction as plan
- * submission/approval validation, after taking its plan/route consistency locks. */
-export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, routeId: string, planId: string): Promise<SimilarityEvaluation> {
+ * save or submission/approval validation, after taking plan/route consistency locks.
+ * With a focus ID, evaluate only same-plan pairs involving the pending edit. */
+export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, routeId: string, planId: string, focusDirectionId: string | null = null): Promise<SimilarityEvaluation> {
   const p = similarityPolicy;
   const evaluation: SimilarityEvaluation = { errors: [], warnings: [], matches: [] };
   const summary = await executor.query<{ count: number; invalid: number }>(`SELECT count(*)::int AS count,
@@ -316,7 +319,7 @@ export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, r
   }
   const rows = (await executor.query<MetricsRow>(similaritySql, [routeId, planId, p.originSearchM, p.candidatePathGapM,
     p.maxExternalPairs, p.maxSamplesPerDirection, p.sampleSpacingM, p.reviewCorridorM, p.strongCorridorM,
-    p.tangentToleranceDegrees, p.projectedBacktrackM, p.endpointM])).rows;
+    p.tangentToleranceDegrees, p.projectedBacktrackM, p.endpointM, focusDirectionId])).rows;
   if (rows.some(row => row.external_overflow)) {
     evaluation.warnings.push(`Similarity review incomplete: more than ${p.maxExternalPairs} cross-route candidate pairs. Review remaining potential overlaps manually before approving.`);
   }

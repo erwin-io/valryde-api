@@ -362,6 +362,22 @@ export class OperatingPlanService {
       conflict('Only a draft can be edited. Clone an approved plan to make changes.');
     return p;
   }
+  private async assertDirectionSaveHasNoDuplicate(c: QueryExecutor, routeId: string, planId: string, directionId: string) {
+    // The proposed snapshot is already present in this uncommitted transaction.
+    // Check only its same-plan pairs, then roll back on a conflict before the
+    // revision or audit log changes. The first saved direction is not modified.
+    const evaluation = await evaluateOperatingPlanSimilarity(c, routeId, planId, directionId);
+    const conflicts = evaluation.matches.filter(match => match.samePlan && match.disposition === 'error');
+    if (conflicts.length) {
+      const other = conflicts[0]!;
+      const label = other.candidateDirectionId === directionId ? other.matchedDirectionLabel : other.candidateDirectionLabel;
+      invalid(`Cannot save this direction: its path duplicates or substantially overlaps the existing direction “${label}” in the same travel direction. Adjust the route and try again.`, {
+        reason: 'DIRECTION_OVERLAP', matches: conflicts,
+      });
+    }
+    if (evaluation.errors.length) invalid('Cannot verify direction similarity. Correct invalid route geometry before saving.', { errors: evaluation.errors });
+  }
+
   private async bump(c: QueryExecutor, planId: string) {
     await c.query(
       'UPDATE route_operating_plans SET revision=revision+1,updated_at=clock_timestamp() WHERE id=$1',
@@ -463,9 +479,9 @@ export class OperatingPlanService {
         ).rowCount
       )
         invalid('Stable direction slot is not part of this route');
-      await c.query(
+      const inserted = await c.query<{ id: string }>(
         `INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m)
-        VALUES($1,$2,$3,$4,$5,$6,ST_SetSRID(ST_GeomFromGeoJSON($7),4326),$8)`,
+        VALUES($1,$2,$3,$4,$5,$6,ST_SetSRID(ST_GeomFromGeoJSON($7),4326),$8) RETURNING id`,
         [
           planId,
           routeId,
@@ -477,6 +493,7 @@ export class OperatingPlanService {
           input.corridorM ?? 100,
         ],
       );
+      await this.assertDirectionSaveHasNoDuplicate(c, routeId, planId, inserted.rows[0]!.id);
       await this.bump(c, planId);
       await this.audit(c, actor, planId, 'PLAN_DIRECTION_ADDED', { directionId });
     });
@@ -505,6 +522,8 @@ export class OperatingPlanService {
         ],
       );
       if (!result.rowCount) notFound('Plan direction not found');
+      if (input.geometry !== undefined || input.status === 'DRAFT' || input.status === 'ACTIVE')
+        await this.assertDirectionSaveHasNoDuplicate(c, routeId, planId, id);
       await this.bump(c, planId);
       await this.audit(c, actor, planId, 'PLAN_DIRECTION_EDITED', { planDirectionId: id });
     });

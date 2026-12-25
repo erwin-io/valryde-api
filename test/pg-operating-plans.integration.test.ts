@@ -334,29 +334,37 @@ describeDatabase('operating plan approval and effective projection', () => {
     expect(plan.validation.errors.some((e) => e.includes('reciprocal terminal pairs'))).toBe(true);
     await mutation('POST', `${base}/${plan.id}/submit`, { expectedRevision: plan.revision }, 400);
   });
-  it('returns an immediate contained-origin conflict for unfinished draft directions and clears it after correction', async () => {
+  it('rejects duplicate creation and geometry edits transactionally without invalidating the first saved direction', async () => {
     let plan = (await mutation('POST', base, {name:'Incomplete-prefix check',kind:'EVENT',serviceType:'TWO_WAY'},201)).json<Detail>().plan;
     const full = {type:'LineString',coordinates:[[118.50,9.80],[118.57,9.80]]};
     const short = {type:'LineString',coordinates:[[118.50005,9.80],[118.511,9.80]]};
-    for (const [directionLabel,geometry] of [['Full',full],['Short',short]] as const) {
-      plan=(await mutation('POST', `${base}/${plan.id}/directions`, {
-        expectedRevision:plan.revision,directionLabel,originName:'Origin',destinationName:directionLabel,geometry,
-      })).json<Detail>().plan;
-    }
-    expect(plan.validation.canSubmit).toBe(false);
-    expect(plan.validation.errors.some(e=>e.includes('duplicates the start'))).toBe(true);
-    expect(plan.validation).toMatchObject({matches:[{kind:'contained-origin',disposition:'error',samePlan:true}]});
-    const partial=plan.directions.find(d=>d.directionLabel==='Short')!;
-    plan=(await mutation('PATCH', `${base}/${plan.id}/directions/${partial.id}`, {
-      expectedRevision:plan.revision,status:'DRAFT',
+    const reverse = {...full,coordinates:[...full.coordinates].reverse()};
+    plan=(await mutation('POST', `${base}/${plan.id}/directions`, {
+      expectedRevision:plan.revision,directionLabel:'Full',originName:'Origin',destinationName:'Terminal',geometry:full,
     })).json<Detail>().plan;
-    expect(plan.validation.errors.some(e=>e.includes('duplicates the start'))).toBe(true);
-    await mutation('POST',`${base}/${plan.id}/submit`,{expectedRevision:plan.revision},400);
-    plan=(await mutation('PATCH',`${base}/${plan.id}/directions/${partial.id}`,{
-      expectedRevision:plan.revision,status:'ACTIVE',geometry:{...full,coordinates:[...full.coordinates].reverse()},
+    const firstSnapshot=plan.directions[0]!;
+    const rev=plan.revision;
+    const slotCount = (await pool.query<{count:string}>('SELECT count(*)::text AS count FROM route_operating_direction_slots WHERE route_id=$1',[routeId])).rows[0]!.count;
+    const rejected = await mutation('POST', `${base}/${plan.id}/directions`, {
+      expectedRevision:rev,directionLabel:'Short',originName:'Origin',destinationName:'Short',geometry:short,
+    },400);
+    expect(rejected.json()).toMatchObject({error:{code:'VALIDATION_ERROR',details:{reason:'DIRECTION_OVERLAP'}}});
+    expect(rejected.json<{error:{message:string}}>().error.message).toContain('existing direction “Full”');
+    plan=(await getDetail(plan.id)).plan;
+    expect(plan.revision).toBe(rev); expect(plan.directions).toEqual([firstSnapshot]);
+    expect((await pool.query<{count:string}>('SELECT count(*)::text AS count FROM route_operating_direction_slots WHERE route_id=$1',[routeId])).rows[0]!.count).toBe(slotCount);
+    plan=(await mutation('POST',`${base}/${plan.id}/directions`,{
+      expectedRevision:plan.revision,directionLabel:'Reverse',originName:'Terminal',destinationName:'Origin',geometry:reverse,
     })).json<Detail>().plan;
-    expect(plan.validation.errors).toEqual([]);
-    expect(plan.validation.canSubmit).toBe(true);
+    expect(plan.validation.errors).toEqual([]); expect(plan.validation.canSubmit).toBe(true);
+    const ret=plan.directions.find(d=>d.directionLabel==='Reverse')!;
+    const edit=await mutation('PATCH',`${base}/${plan.id}/directions/${ret.id}`,{
+      expectedRevision:plan.revision,geometry:short,
+    },400);
+    expect(edit.json()).toMatchObject({error:{details:{reason:'DIRECTION_OVERLAP'}}});
+    const current=(await getDetail(plan.id)).plan;
+    expect(current.revision).toBe(plan.revision); expect(current.directions).toEqual(plan.directions);
+    expect(current.validation.canSubmit).toBe(true);
   });
   it('arms nonoverlapping schedules and only a real reconcile changes the live pointer', async () => {
     let event = await approvedEvent('Scheduled event');
