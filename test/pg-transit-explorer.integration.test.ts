@@ -172,6 +172,7 @@ describeDatabase('spatial catalogue with PostgreSQL/PostGIS', () => {
 
   it('search is literal, exact code first and pagination stable with total on empty pages', async () => {
     const search = await explore({ q: `${prefix}-02` });
+    expect(search.statusCode).toBe(200);
     expect(search.json<Response>().routes.map(({ id }) => id)).toEqual([other]);
     expect((await explore({ q: '%' })).json<Response>().routes).toEqual([]);
     const first = (await explore({ page:'1', pageSize:'2' })).json<Response>();

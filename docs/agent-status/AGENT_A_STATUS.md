@@ -138,6 +138,14 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### 2026-12-25 — Repair concurrent transit integration fixture isolation
+- Published API main `3c7157ad784a03757661f3bb9e55c8d8e8df5e01` passed hosted API probes; GitHub CI run 51781744977, job 160082550629, failed the explorer exact-code search assertion after the concurrent legacy transit test ended.
+- Root cause: the older `pg-transit.integration.test.ts` teardown removed every route and direction with route code matching `TEST-%`, including explorer and direct-discovery fixtures from concurrent test workers. The explorer result was legitimately empty after this deletion; no runtime query defect observed.
+- Repair: capture exact route UUIDs and clean only owned fixture rows; verify an unrelated synthetic `TEST-*` route/direction survives cleanup, then delete that sentinel separately in finally. Scope the existing route search assertion to its uniquely seeded public-name substring. Preserve all original explorer assertions and explicitly verify successful HTTP status.
+- Validation: stock `CI=true npm test` with default parallel workers/timeouts against fresh localhost `valryde_test` PostgreSQL 17.12/PostGIS 3.5.2: 42 suites passed, 302 tests passed and one expected CI skip; lint/typecheck/build/diff-check passed. Second fresh default-parallel run with the exact GitHub CI Node v22.24.0 binary: 42/42 suites passed, 302 tests passed and one expected CI skip (20.92 s). Runtime, dependencies, schema and API contracts unchanged. GitHub CI Node 22.24.0 uses the PostGIS 16/3.4 Docker image; Docker unavailable in cloud workspace.
+- Next: Tech Lead review of test-only follow-up and required GitHub CI rerun on the main release. No remote changes or production data writes made in this repair clone.
+
+
 ### 2026-12-25 19:45 +08:00 — Commuter MVP 74 spatial catalogue (cloud-only)
 - Implementation: READY_FOR_REVIEW after full cloud regression evidence; Tech Lead integration and publication review pending.
 - Base: canonical main `290f17e49e233a8cc8a288d0914ec11038f83d6f`; isolated cloud clone on main only, no remote changes.

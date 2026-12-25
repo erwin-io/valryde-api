@@ -19,6 +19,9 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
   });
   const repository = new PgIdentityRepository(pool);
   const userIds: string[] = [];
+  const routeIds: string[] = [];
+  let unrelatedRouteId: string | undefined;
+  let unrelatedDirectionId: string | undefined;
   const config: AppConfig = {
     environment: 'test',
     host: '127.0.0.1',
@@ -49,27 +52,59 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
     admin = await repository.addRole(adminBase.id, 'ADMIN');
     operatorA = await createUser('OPERATOR', 'Route Operator A');
     operatorB = await createUser('OPERATOR', 'Route Operator B');
+    // Simulate another test worker's concurrently seeded TEST-* fixtures.
+    // The suite's own cleanup must never delete this unrelated route/direction.
+    const unrelatedRoute = await pool.query<{ id: string }>(
+      `INSERT INTO transit_routes(route_code, public_name, route_color_hex)
+       VALUES ($1, 'Independent test fixture', '#123456') RETURNING id`,
+      [`TEST-UNRELATED-${randomUUID()}`],
+    );
+    unrelatedRouteId = unrelatedRoute.rows[0]!.id;
+    const unrelatedDirection = await pool.query<{ id: string }>(
+      `INSERT INTO route_directions(route_id, direction_label, origin_name,
+        destination_name, geometry)
+       VALUES ($1,'Independent','Origin','Destination',
+               ST_SetSRID(ST_MakeLine(ST_MakePoint(123.8,10.2),ST_MakePoint(123.9,10.3)),4326))
+       RETURNING id`,
+      [unrelatedRouteId],
+    );
+    unrelatedDirectionId = unrelatedDirection.rows[0]!.id;
   });
 
   afterAll(async () => {
-    if (userIds.length > 0) {
-      await pool.query('DELETE FROM audit_logs WHERE actor_user_id = ANY($1::uuid[])', [userIds]);
-      await pool.query(
-        'DELETE FROM vehicle_route_assignments WHERE assigned_by_user_id = ANY($1::uuid[])',
-        [userIds],
-      );
-      await pool.query('DELETE FROM jeepneys WHERE created_by_user_id = ANY($1::uuid[])', [userIds]);
-      await pool.query(
-        `DELETE FROM route_directions WHERE route_id IN (
-           SELECT id FROM transit_routes WHERE route_code LIKE 'TEST-%'
-         )`,
-      );
-      await pool.query("DELETE FROM transit_routes WHERE route_code LIKE 'TEST-%'");
-      await pool.query('DELETE FROM operators WHERE owner_user_id = ANY($1::uuid[])', [userIds]);
-      await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+    try {
+      if (userIds.length > 0) {
+        await pool.query('DELETE FROM audit_logs WHERE actor_user_id = ANY($1::uuid[])', [userIds]);
+        await pool.query(
+          'DELETE FROM vehicle_route_assignments WHERE assigned_by_user_id = ANY($1::uuid[])',
+          [userIds],
+        );
+        await pool.query('DELETE FROM jeepneys WHERE created_by_user_id = ANY($1::uuid[])', [userIds]);
+        // Cleanup by captured primary keys, not a shared TEST-* route-code wildcard.
+        // Other suites execute concurrently against the same disposable database.
+        await pool.query('DELETE FROM route_directions WHERE route_id = ANY($1::uuid[])', [routeIds]);
+        await pool.query('DELETE FROM transit_routes WHERE id = ANY($1::uuid[])', [routeIds]);
+        await pool.query('DELETE FROM operators WHERE owner_user_id = ANY($1::uuid[])', [userIds]);
+        await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [userIds]);
+      }
+      if (unrelatedRouteId !== undefined && unrelatedDirectionId !== undefined) {
+        const unrelated = await pool.query<{ id: string; direction_id: string }>(
+          `SELECT tr.id, rd.id AS direction_id FROM transit_routes tr
+           JOIN route_directions rd ON rd.route_id = tr.id
+           WHERE tr.id = $1 AND rd.id = $2`,
+          [unrelatedRouteId, unrelatedDirectionId],
+        );
+        expect(unrelated.rows).toEqual([{ id: unrelatedRouteId, direction_id: unrelatedDirectionId }]);
+      }
+    } finally {
+      // Remove the independent sentinel only after checking that it survived.
+      if (unrelatedRouteId !== undefined) {
+        await pool.query('DELETE FROM route_directions WHERE route_id = $1', [unrelatedRouteId]);
+        await pool.query('DELETE FROM transit_routes WHERE id = $1', [unrelatedRouteId]);
+      }
+      await app?.close();
+      await pool.end();
     }
-    await app.close();
-    await pool.end();
   });
 
   it('restricts canonical geometry to Admin and assignments to operator ownership', async () => {
@@ -96,12 +131,13 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
       headers: auth(adminToken),
       payload: {
         routeCode: `TEST-${suffix}`,
-        publicName: 'Bulacao to Colon',
+        publicName: `Bulacao to Colon ${suffix}`,
         routeColorHex: '#12AB34',
       },
     });
     expect(routeResponse.statusCode).toBe(201);
     const routeId = routeResponse.json<{ route: { id: string } }>().route.id;
+    routeIds.push(routeId);
 
     const invalidGeometry = await app.inject({
       method: 'POST',
@@ -199,7 +235,7 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
 
     const publicRoutes = await app.inject({
       method: 'GET',
-      url: '/api/transit-routes?q=Colon&page=1&pageSize=1',
+      url: `/api/transit-routes?q=${encodeURIComponent(`Colon ${suffix}`)}&page=1&pageSize=1`,
     });
     expect(publicRoutes.statusCode).toBe(200);
     const publicPayload = publicRoutes.json<{
