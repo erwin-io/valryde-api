@@ -334,6 +334,30 @@ describeDatabase('operating plan approval and effective projection', () => {
     expect(plan.validation.errors.some((e) => e.includes('reciprocal terminal pairs'))).toBe(true);
     await mutation('POST', `${base}/${plan.id}/submit`, { expectedRevision: plan.revision }, 400);
   });
+  it('returns an immediate contained-origin conflict for unfinished draft directions and clears it after correction', async () => {
+    let plan = (await mutation('POST', base, {name:'Incomplete-prefix check',kind:'EVENT',serviceType:'TWO_WAY'},201)).json<Detail>().plan;
+    const full = {type:'LineString',coordinates:[[118.50,9.80],[118.57,9.80]]};
+    const short = {type:'LineString',coordinates:[[118.50005,9.80],[118.511,9.80]]};
+    for (const [directionLabel,geometry] of [['Full',full],['Short',short]] as const) {
+      plan=(await mutation('POST', `${base}/${plan.id}/directions`, {
+        expectedRevision:plan.revision,directionLabel,originName:'Origin',destinationName:directionLabel,geometry,
+      })).json<Detail>().plan;
+    }
+    expect(plan.validation.canSubmit).toBe(false);
+    expect(plan.validation.errors.some(e=>e.includes('duplicates the start'))).toBe(true);
+    expect(plan.validation).toMatchObject({matches:[{kind:'contained-origin',disposition:'error',samePlan:true}]});
+    const partial=plan.directions.find(d=>d.directionLabel==='Short')!;
+    plan=(await mutation('PATCH', `${base}/${plan.id}/directions/${partial.id}`, {
+      expectedRevision:plan.revision,status:'DRAFT',
+    })).json<Detail>().plan;
+    expect(plan.validation.errors.some(e=>e.includes('duplicates the start'))).toBe(true);
+    await mutation('POST',`${base}/${plan.id}/submit`,{expectedRevision:plan.revision},400);
+    plan=(await mutation('PATCH',`${base}/${plan.id}/directions/${partial.id}`,{
+      expectedRevision:plan.revision,status:'ACTIVE',geometry:{...full,coordinates:[...full.coordinates].reverse()},
+    })).json<Detail>().plan;
+    expect(plan.validation.errors).toEqual([]);
+    expect(plan.validation.canSubmit).toBe(true);
+  });
   it('arms nonoverlapping schedules and only a real reconcile changes the live pointer', async () => {
     let event = await approvedEvent('Scheduled event');
     const now = Date.now();

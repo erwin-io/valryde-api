@@ -19,11 +19,13 @@ export const similarityPolicy = {
   minimumTerminalShorterCoverage: 0.80,
   minimumTerminalLongerCoverage: 0.50,
   minimumTerminalM: 1000,
+  minimumContainedOriginM: 250,
+  minimumContainedOriginCoverage: 0.95,
   maxPlanDirections: 20,
   maxExternalPairs: 120,
 } as const;
 
-export type SimilarityKind = 'duplicate' | 'shared-terminal' | 'possible-overlap';
+export type SimilarityKind = 'duplicate' | 'contained-origin' | 'shared-terminal' | 'possible-overlap';
 
 export interface SimilarityMatch {
   kind: SimilarityKind;
@@ -40,6 +42,7 @@ export interface SimilarityMatch {
   candidateCoveragePct: number;
   matchedCoveragePct: number;
   sharedTerminalM: number;
+  sharedOriginM: number;
   candidateTerminalPct: number;
   matchedTerminalPct: number;
   /** Strong means near-coincident, sufficiently sampled geometry; not legal lane verification. */
@@ -58,6 +61,9 @@ interface DirectionMetrics {
   coverage: number;
   strongCoverage: number;
   meanStrongGap: number | null;
+  prefix: number;
+  strongPrefix: number;
+  meanStrongPrefixGap: number | null;
   terminal: number;
   strongTerminal: number;
   meanStrongTerminalGap: number | null;
@@ -82,7 +88,7 @@ const ratio = (length: number, whole: number): number => whole > 0 ? length / wh
 const strongGap = (gap: number | null): boolean => gap !== null && gap <= similarityPolicy.strongMeanGapM;
 
 /** Classify ordered, metric, distance-weighted observations. Broad overlap prompts review;
- * only sufficiently sampled, near-coincident same-plan duplicates/terminal merges block. */
+ * only sufficiently sampled, near-coincident same-plan duplicates, contained starts and terminal merges block. */
 export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch | null {
   const p = similarityPolicy;
   const { candidate: a, matched: b } = metrics;
@@ -91,6 +97,18 @@ export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch 
   const originAligned = metrics.originDistanceM <= p.endpointM;
   const similarLength = Math.min(a.length, b.length) / Math.max(a.length, b.length) >= p.minimumLengthRatio;
   const sampledAdequately = Math.max(a.spacing, b.spacing) <= p.maximumHardSampleSpacingM;
+  const sharedOriginM = Math.min(a.prefix, b.prefix);
+  const sharedStrongOriginM = Math.min(a.strongPrefix, b.strongPrefix);
+  const shorterLength = Math.min(a.length, b.length);
+  // A nearly complete shorter path may be an unfinished draft of a longer route,
+  // even if its destination is several kilometres away from the final terminal.
+  // Require a directed, continuous prefix in both projections, not just proximity
+  // or a short shared road from a busy terminal.
+  const originMatches = (sharedM: number) => originAligned && sharedM >= p.minimumContainedOriginM &&
+    ratio(sharedM, shorterLength) >= p.minimumContainedOriginCoverage;
+  const containedOrigin = originMatches(sharedOriginM);
+  const strongContainedOrigin = containedOrigin && sampledAdequately && originMatches(sharedStrongOriginM) &&
+    strongGap(a.meanStrongPrefixGap) && strongGap(b.meanStrongPrefixGap);
   const sharedTerminalM = Math.min(a.terminal, b.terminal);
   const sharedStrongTerminalM = Math.min(a.strongTerminal, b.strongTerminal);
   const terminalMatches = (sharedM: number) => endpointAligned && sharedM >= p.minimumTerminalM &&
@@ -109,9 +127,9 @@ export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch 
   // ordered suffix has an uncertain break. Mere origin proximity or crossings do not count.
   const possible = (originAligned || endpointAligned) && Math.min(a.coverage, b.coverage) >= 0.85 &&
     Math.min(a.coverage * a.length, b.coverage * b.length) >= p.minimumTerminalM;
-  if (!duplicate && !sharedTerminal && !possible) return null;
-  const kind: SimilarityKind = duplicate ? 'duplicate' : sharedTerminal ? 'shared-terminal' : 'possible-overlap';
-  const strong = kind === 'duplicate' ? strongDuplicate : kind === 'shared-terminal' ? strongTerminal : false;
+  if (!duplicate && !containedOrigin && !sharedTerminal && !possible) return null;
+  const kind: SimilarityKind = duplicate ? 'duplicate' : containedOrigin ? 'contained-origin' : sharedTerminal ? 'shared-terminal' : 'possible-overlap';
+  const strong = kind === 'duplicate' ? strongDuplicate : kind === 'contained-origin' ? strongContainedOrigin : kind === 'shared-terminal' ? strongTerminal : false;
   return {
     kind,
     disposition: metrics.samePlan && strong ? 'error' : 'warning',
@@ -127,6 +145,7 @@ export function classifySimilarity(metrics: SimilarityMetrics): SimilarityMatch 
     candidateCoveragePct: pct(a.coverage),
     matchedCoveragePct: pct(b.coverage),
     sharedTerminalM: Math.round(sharedTerminalM),
+    sharedOriginM: Math.round(sharedOriginM),
     candidateTerminalPct: pct(ratio(sharedTerminalM, a.length)),
     matchedTerminalPct: pct(ratio(sharedTerminalM, b.length)),
     strong,
@@ -150,6 +169,9 @@ interface MetricsRow {
   coverage: number;
   strong_coverage: number;
   mean_strong_gap: number | null;
+  prefix: number;
+  strong_prefix: number;
+  mean_strong_prefix_gap: number | null;
   terminal: number;
   strong_terminal: number;
   mean_strong_terminal_gap: number | null;
@@ -172,7 +194,7 @@ const candidateFilter = `b.geometry && ST_Expand(a.geometry, 0.011)
 const similaritySql = `WITH current_plan AS MATERIALIZED (
   SELECT id, route_id, direction_label, geometry
   FROM route_operating_plan_directions
-  WHERE route_id=$1 AND plan_id=$2 AND status='ACTIVE'
+  WHERE route_id=$1 AND plan_id=$2 AND status IN ('DRAFT','ACTIVE')
 ), internal_pairs AS MATERIALIZED (
   SELECT a.id AS a_id, b.id AS b_id, a.direction_label AS a_label, b.direction_label AS b_label,
     b.route_id AS b_route_id, NULL::text AS b_route_code, true AS same_plan,
@@ -235,35 +257,43 @@ const similaritySql = `WITH current_plan AS MATERIALIZED (
   SELECT *, aligned AND gap <= $8::float8 AND (prior_max IS NULL OR projected_m >= prior_max - $11::float8) AS broad,
     aligned AND gap <= $9::float8 AND (prior_max IS NULL OR projected_m >= prior_max - $11::float8) AS strong
   FROM order_checked
-), last_matches AS MATERIALIZED (
-  SELECT *, max(i) FILTER(WHERE broad) OVER (PARTITION BY a_id,b_id,same_plan,reverse) AS broad_last,
+), edge_matches AS MATERIALIZED (
+  SELECT *, min(i) FILTER(WHERE broad) OVER (PARTITION BY a_id,b_id,same_plan,reverse) AS broad_first,
+    min(i) FILTER(WHERE strong) OVER (PARTITION BY a_id,b_id,same_plan,reverse) AS strong_first,
+    max(i) FILTER(WHERE broad) OVER (PARTITION BY a_id,b_id,same_plan,reverse) AS broad_last,
     max(i) FILTER(WHERE strong) OVER (PARTITION BY a_id,b_id,same_plan,reverse) AS strong_last
   FROM matches
-), suffix AS MATERIALIZED (
-  SELECT *, COALESCE(max(i) FILTER(WHERE NOT broad AND i < broad_last) OVER (PARTITION BY a_id,b_id,same_plan,reverse),0) AS broad_gap,
+), edge_runs AS MATERIALIZED (
+  SELECT *, COALESCE(min(i) FILTER(WHERE NOT broad AND i > broad_first) OVER (PARTITION BY a_id,b_id,same_plan,reverse),n+1) AS broad_break,
+    COALESCE(min(i) FILTER(WHERE NOT strong AND i > strong_first) OVER (PARTITION BY a_id,b_id,same_plan,reverse),n+1) AS strong_break,
+    COALESCE(max(i) FILTER(WHERE NOT broad AND i < broad_last) OVER (PARTITION BY a_id,b_id,same_plan,reverse),0) AS broad_gap,
     COALESCE(max(i) FILTER(WHERE NOT strong AND i < strong_last) OVER (PARTITION BY a_id,b_id,same_plan,reverse),0) AS strong_gap
-  FROM last_matches
+  FROM edge_matches
 ), metrics AS MATERIALIZED (
   SELECT a_id,b_id,same_plan,reverse,length,length/n AS spacing,
     count(*) FILTER(WHERE broad)::float8 / n AS coverage,
     count(*) FILTER(WHERE strong)::float8 / n AS strong_coverage,
     avg(gap) FILTER(WHERE strong) AS mean_strong_gap,
+    CASE WHEN broad_first IS NOT NULL AND (broad_first-1)*length/n <= $12::float8 THEN (broad_break-broad_first)*length/n ELSE 0 END AS prefix,
+    CASE WHEN strong_first IS NOT NULL AND (strong_first-1)*length/n <= $12::float8 THEN (strong_break-strong_first)*length/n ELSE 0 END AS strong_prefix,
+    avg(gap) FILTER(WHERE strong AND i >= strong_first AND i < strong_break) AS mean_strong_prefix_gap,
     CASE WHEN broad_last IS NOT NULL AND (n-broad_last)*length/n <= $12::float8 THEN (broad_last-broad_gap)*length/n ELSE 0 END AS terminal,
     CASE WHEN strong_last IS NOT NULL AND (n-strong_last)*length/n <= $12::float8 THEN (strong_last-strong_gap)*length/n ELSE 0 END AS strong_terminal,
     avg(gap) FILTER(WHERE strong AND i > strong_gap AND i <= strong_last) AS mean_strong_terminal_gap
-  FROM suffix GROUP BY a_id,b_id,same_plan,reverse,length,n,broad_last,broad_gap,strong_last,strong_gap
+  FROM edge_runs GROUP BY a_id,b_id,same_plan,reverse,length,n,broad_first,strong_first,broad_break,strong_break,broad_last,broad_gap,strong_last,strong_gap
 )
 SELECT pair.a_id,pair.b_id,pair.a_label,pair.b_label,pair.b_route_id,pair.b_route_code,pair.same_plan,
   (SELECT count(*) > $5::int FROM external_shortlist) AS external_overflow,
   p.origin_distance,p.destination_distance,m.reverse,m.length,m.spacing,m.coverage,m.strong_coverage,m.mean_strong_gap,
-  m.terminal,m.strong_terminal,m.mean_strong_terminal_gap
+  m.prefix,m.strong_prefix,m.mean_strong_prefix_gap,m.terminal,m.strong_terminal,m.mean_strong_terminal_gap
 FROM pairs pair LEFT JOIN projected p USING(a_id,b_id,same_plan) LEFT JOIN metrics m USING(a_id,b_id,same_plan)
 ORDER BY pair.same_plan DESC,pair.a_id,pair.b_id,m.reverse`;
 
 function directionMetrics(row: MetricsRow): DirectionMetrics {
   return {
     length: row.length, spacing: row.spacing, coverage: row.coverage, strongCoverage: row.strong_coverage,
-    meanStrongGap: row.mean_strong_gap, terminal: row.terminal, strongTerminal: row.strong_terminal,
+    meanStrongGap: row.mean_strong_gap, prefix: row.prefix, strongPrefix: row.strong_prefix,
+    meanStrongPrefixGap: row.mean_strong_prefix_gap, terminal: row.terminal, strongTerminal: row.strong_terminal,
     meanStrongTerminalGap: row.mean_strong_terminal_gap,
   };
 }
@@ -275,9 +305,9 @@ export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, r
   const evaluation: SimilarityEvaluation = { errors: [], warnings: [], matches: [] };
   const summary = await executor.query<{ count: number; invalid: number }>(`SELECT count(*)::int AS count,
     count(*) FILTER(WHERE NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry) OR NOT ST_CoveredBy(geometry,ST_MakeEnvelope(116,4,127,21.5,4326)))::int AS invalid
-    FROM route_operating_plan_directions WHERE route_id=$1 AND plan_id=$2 AND status='ACTIVE'`, [routeId, planId]);
+    FROM route_operating_plan_directions WHERE route_id=$1 AND plan_id=$2 AND status IN ('DRAFT','ACTIVE')`, [routeId, planId]);
   if ((summary.rows[0]?.count ?? 0) > p.maxPlanDirections) {
-    evaluation.errors.push(`Similarity review cannot safely run above ${p.maxPlanDirections} active directions in one plan.`);
+    evaluation.errors.push(`Similarity review cannot safely run above ${p.maxPlanDirections} draft or active directions in one plan.`);
     return evaluation;
   }
   if ((summary.rows[0]?.invalid ?? 0) > 0) {
@@ -314,6 +344,7 @@ export async function evaluateOperatingPlanSimilarity(executor: QueryExecutor, r
     evaluation.matches.push(match);
     const other = match.samePlan ? match.matchedDirectionLabel : `${match.matchedRouteCode ?? 'Other route'} / ${match.matchedDirectionLabel}`;
     const overlap = match.kind === 'duplicate' ? 'matches the same directed road path' :
+      match.kind === 'contained-origin' ? `duplicates the start of the same directed path for approximately ${match.sharedOriginM} m` :
       match.kind === 'shared-terminal' ? `shares a directed terminal path of approximately ${match.sharedTerminalM} m` : 'may share a substantial same-direction path';
     const message = `${match.candidateDirectionLabel} ${overlap} with ${other} (${match.candidateCoveragePct}% / ${match.matchedCoveragePct}% ordered coverage).`;
     if (match.disposition === 'error') evaluation.errors.push(message);

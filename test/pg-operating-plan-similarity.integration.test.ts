@@ -54,6 +54,34 @@ describeDatabase('operating plan similarity in disposable PostGIS', () => {
     expect(result.matches[0]).toMatchObject({kind:'duplicate',strong:true,disposition:'error',candidateCoveragePct:100,matchedCoveragePct:100});
     expect(new Set([result.matches[0]?.candidateDirectionId,result.matches[0]?.matchedDirectionId])).toEqual(new Set([a,b]));
   }));
+  it('flags same-origin unfinished draft prefixes before either direction is configured', async()=>isolated(async db=>{
+    const r=await route(db);
+    const full:Point[]=[[0,0],[600,0],[900,300],[1500,300],[7500,300]];
+    const prefix:Point[]=[[5,0],[250,0],[600,0],[900,300],[1050,300]];
+    const a=await planDirection(db,r.id,r.plan,'Full draft',full,'DRAFT');
+    const b=await planDirection(db,r.id,r.plan,'Unfinished draft',prefix,'DRAFT');
+    let result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan);
+    expect(result.errors).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({kind:'contained-origin',strong:true,disposition:'error'});
+    expect(new Set([result.matches[0]?.candidateDirectionId,result.matches[0]?.matchedDirectionId])).toEqual(new Set([a,b]));
+    expect(result.matches[0]?.sharedOriginM).toBeGreaterThan(1100);
+    await db.query("UPDATE route_operating_plan_directions SET status='INACTIVE' WHERE id=$1",[b]);
+    result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan);
+    expect(result.matches).toEqual([]);
+  }));
+  it('does not block routes that share an origin and then diverge, or a reversed partial path', async()=>isolated(async db=>{
+    const r=await route(db);
+    await planDirection(db,r.id,r.plan,'Long',straight,'DRAFT');
+    await planDirection(db,r.id,r.plan,'Branch',[[0,0],[1200,0],[1200,1800]],'DRAFT');
+    await planDirection(db,r.id,r.plan,'Opposite partial',[[1200,0],[0,0]],'DRAFT');
+    expect((await evaluateOperatingPlanSimilarity(db,r.id,r.plan)).matches).toEqual([]);
+  }));
+  it('warns for a contained prefix across a different transit code, not an invalid duplicate', async()=>isolated(async db=>{
+    const r=await route(db); await planDirection(db,r.id,r.plan,'Unfinished',[[5,0],[1200,0]],'DRAFT');
+    const other=await route(db,'ACTIVE'); await liveDirection(db,other.id,'Official long',straight);
+    const result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan);
+    expect(result.errors).toEqual([]); expect(result.matches[0]).toMatchObject({kind:'contained-origin',disposition:'warning',samePlan:false});
+  }));
   it('does not confuse forward and opposite-direction geometry, including reversed closed loops', async()=>isolated(async db=>{
     const r=await route(db); await planDirection(db,r.id,r.plan,'Forward',straight); await planDirection(db,r.id,r.plan,'Reverse',[...straight].reverse());
     const result=await evaluateOperatingPlanSimilarity(db,r.id,r.plan); expect(result.matches).toEqual([]);
