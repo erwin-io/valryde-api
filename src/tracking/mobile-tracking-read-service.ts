@@ -52,14 +52,21 @@ const driverScope = `SELECT j.id FROM drivers d
   JOIN operators o ON o.id=d.operator_id AND o.status='ACTIVE'
   WHERE d.user_id=$1::uuid AND d.status='ACTIVE'`;
 
+// Candidate scope is a set union, not a correlated per-jeepney OR/EXISTS scan.
+// effectiveRouteDecisions still arbitrates direct-over-group, conflicts and
+// canonical route identity for each candidate; downstream gates and cap unchanged.
 function snapshotSql(direction: boolean, entitlement = false, driver = false) {
   return `
 WITH clock AS (SELECT statement_timestamp() AS now),
 scope AS (${driver ? driverScope : direction ? directionScope : groupScope}),
 ${effectiveRouteDecisions(direction ?
-  `EXISTS (SELECT 1 FROM vehicle_route_assignments a JOIN scope ON scope.route_id=a.route_id
-      WHERE a.active_to IS NULL AND (a.jeepney_id=jeepney.id OR EXISTS (
-        SELECT 1 FROM fleet_group_jeepneys m WHERE m.jeepney_id=jeepney.id AND m.group_id=a.group_id)))` :
+  `jeepney.id IN (
+      SELECT a.jeepney_id FROM vehicle_route_assignments a JOIN scope ON scope.route_id=a.route_id
+        WHERE a.active_to IS NULL AND a.jeepney_id IS NOT NULL
+      UNION
+      SELECT m.jeepney_id FROM vehicle_route_assignments a JOIN scope ON scope.route_id=a.route_id
+        JOIN fleet_group_jeepneys m ON m.group_id=a.group_id
+        WHERE a.active_to IS NULL)` :
   driver ? `jeepney.id IN (SELECT id FROM scope)` : `EXISTS (SELECT 1 FROM fleet_group_jeepneys m JOIN scope ON m.group_id=scope.id WHERE m.jeepney_id=jeepney.id)`)},
 lease AS (
   SELECT fence, expires_at FROM tracking_bridge_leases CROSS JOIN clock

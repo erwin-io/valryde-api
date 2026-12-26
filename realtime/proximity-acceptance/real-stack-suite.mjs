@@ -84,7 +84,7 @@ function client(center,scope=direction,port=gateway.address().port){
    for(const row of f.vehicles){const time=Date.parse(row.position?.fixTime);if(row.tier==='live'&&Number.isFinite(time)&&time>(c.seen.get(row.jeepneyId)??-Infinity)){c.seen.set(row.jeepneyId,time);c.deliveries.push({fix:time,delay:now()-time});if(c.deliveries.length>20000)c.deliveries.shift();}}
  }catch(e){c.protocolError=failDescription(e);ws.terminate();}});
  ws.on('close',(code,reason)=>{c.closed=true;c.closeCode=code;c.closeReason=String(reason);sockets.delete(ws);});ws.on('error',()=>{});
- c.open=async()=>{if(ws.readyState===WebSocket.CONNECTING)await once(ws,'open');assert.equal(ws.readyState,WebSocket.OPEN,'socket open');ws.send(JSON.stringify({type:'authenticate',token,scope:{kind:'route-direction',id:scope,center},...(process.env.PROXIMITY_USE_DELTA==='yes'?{capabilities:['tracking-delta-v1']}:{})}));await until('auth ready',()=>{if(c.closed)throw Error('socket closed '+c.closeCode);return c.ready||false;});};
+ c.open=async()=>{if(ws.readyState===WebSocket.CONNECTING)await once(ws,'open');assert.equal(ws.readyState,WebSocket.OPEN,'socket open');ws.send(JSON.stringify({type:'authenticate',token,scope:{kind:'route-direction',id:scope,center},...(process.env.PROXIMITY_USE_DELTA==='yes'?{capabilities:['tracking-delta-v1']}:{})}));await until('auth ready',()=>{if(c.closed)throw Error('socket closed '+c.closeCode+' '+c.closeReason);return c.ready||false;});};
  c.move=async(next,delayMs=1100)=>{await delay(delayMs);c.version++;c.center=next;c.sequence=null;c.rows.clear();ws.send(JSON.stringify({type:'update-center',center:next}));};
  c.close=()=>ws.terminate();
  c.expect=async(d,tier,position)=>until('tier '+tier+' version '+c.version,()=>{
@@ -293,6 +293,55 @@ try{
      console.log('LOAD WAVE '+JSON.stringify(waveResults.at(-1)));
     }
     if(wave===0){
+      if(count===1000&&groups===1){
+        // Route-level entitlement includes the auxiliary reverse control even
+        // when it has no current fix. Prove the intentional 1000-row cap rather
+        // than accidentally asking the extreme load test to authorize 1001.
+        // Keep every one of the 1000 moving tracker fixtures and all viewers.
+        const routeRows=await pool.query(`SELECT count(*)::int AS total FROM vehicle_route_assignments a
+          JOIN vehicle_latest_states s ON s.jeepney_id=a.jeepney_id
+          JOIN route_directions d ON d.route_id=a.route_id AND d.id=$1
+          WHERE a.active_to IS NULL`,[direction]);
+        assert.equal(routeRows.rows[0].total,1001,'exact over-cap canonical route fixture');
+        const scopeUrl=apiBase+'/api/tracking/route-directions/'+direction+'/vehicles';
+        const headers={authorization:'Bearer '+token};
+        const over=await fetch(scopeUrl,{headers});
+        assert.equal(over.status,422,'route authorization fails closed above the existing 1000-vehicle cap');
+        const overBody=await over.json();
+        assert.equal(overBody.error?.code,'VALIDATION_ERROR');
+        const denied=client(origin);
+        try{
+          await assert.rejects(denied.open(),/socket closed 1013/);
+          assert.equal(denied.closeCode,1013);
+        }finally{denied.close();}
+        // Retire ONLY the nonmoving reverse-direction negative control from
+        // this extreme scope after proving denial. The reverse device remains
+        // registered; all 1000 moving IDs and the requested 12 viewers remain.
+        assert(!fleet.some(v=>v.id===reverse.id));
+        const cn=await pool.connect();
+        try{
+          await cn.query('BEGIN');
+          await cn.query('SELECT pg_advisory_xact_lock(2,hashtext(d.route_id::text)) FROM route_directions d WHERE d.id=$1',[direction]);
+          await cn.query("SELECT pg_advisory_xact_lock(hashtextextended('valryde:tracking-context:'||$1::uuid::text,0))",[reverse.id]);
+          const retired=await cn.query('UPDATE vehicle_route_assignments SET active_to=clock_timestamp() WHERE jeepney_id=$1 AND active_to IS NULL',[reverse.id]);
+          assert.equal(retired.rowCount,1);
+          await cn.query('UPDATE jeepneys SET tracking_context_version=tracking_context_version+1,tracking_context_changed_at=clock_timestamp() WHERE id=$1',[reverse.id]);
+          await cn.query('COMMIT');
+        }catch(error){await cn.query('ROLLBACK');throw error;}finally{cn.release();}
+        const cappedRows=await pool.query(`SELECT count(*)::int AS total FROM vehicle_route_assignments a
+          JOIN vehicle_latest_states s ON s.jeepney_id=a.jeepney_id
+          JOIN route_directions d ON d.route_id=a.route_id AND d.id=$1
+          WHERE a.active_to IS NULL`,[direction]);
+        assert.equal(cappedRows.rows[0].total,1000,'exact at-cap canonical route fixture');
+        const capped=await fetch(scopeUrl,{headers});
+        assert.equal(capped.status,200,'existing cap accepts 1000 entitlements');
+        const cappedSnapshot=await capped.json();
+        assert(cappedSnapshot.vehicles.length>0,'at-cap live snapshot nonempty');
+        results.load.routeCapBoundary={overEntitlements:1001,overStatus:over.status,overSocketClose:denied.closeCode,
+          atEntitlements:1000,atStatus:capped.status,atLiveRows:cappedSnapshot.vehicles.length,
+          movingTrackersRetained:fleet.length,viewersRequested:viewers};
+        console.log('ROUTE CAP BOUNDARY '+JSON.stringify(results.load.routeCapBoundary));
+      }
       for(let i=0;i<viewers;i++)clients.push(client(roadAt(1000+(i%5)*500),scopeDirections[i%groups]));
       const outcomes=await Promise.allSettled(clients.map(c=>c.open()));
       const admitted=clients.filter((c,i)=>outcomes[i].status==='fulfilled'&&!c.closed);

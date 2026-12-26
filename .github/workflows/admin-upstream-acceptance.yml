@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-web-admin
-          ref: 2c4b1b3ca8ac05ff243836e20cce638d969a4b8d
+          ref: 86b92497fe6b2db3c7ef9cf06a6cddab8b90b30f
           path: acceptance-admin
           persist-credentials: false
       - name: Verify Bridge against this API migration set

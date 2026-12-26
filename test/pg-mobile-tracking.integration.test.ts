@@ -87,6 +87,39 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     expect((await new TransitService(pool).resolveEffectiveRoute(jeepney,client))?.direction).toBeNull();
     expect((await read.direction(direction)).vehicles).toEqual([]);
     expect((await read.directionEntitlements(direction)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
+    // Candidate set union is only a prefilter: direct routes still override
+    // group inheritance, multiple inherited assignments are conflicted, and
+    // status-only/no-fix rows are entitled independently of durable telemetry.
+    await client.query('SAVEPOINT direction_scope_union');
+    try {
+      const foreignRoute=randomUUID(), foreignDirection=randomUUID(), otherGroup=randomUUID();
+      await insert('transit_routes',{id:foreignRoute,route_code:foreignRoute,public_name:'Other route',route_color_hex:'#123456',status:'ACTIVE'});
+      await client.query(`INSERT INTO route_directions(id,route_id,direction_label,origin_name,destination_name,geometry,status)
+        VALUES($1,$2,'FOREIGN','C','D',ST_GeomFromText('LINESTRING(123.88 10.29,123.88 10.31)',4326),'ACTIVE')`,[foreignDirection,foreignRoute]);
+      await insert('vehicle_route_assignments',{group_id:group,route_id:foreignRoute,assigned_by_user_id:owner});
+      expect((await read.directionEntitlements(direction)).vehicles.map(v=>v.jeepneyId)).toEqual([jeepney]);
+      expect((await read.directionEntitlements(foreignDirection)).vehicles).toEqual([]);
+      // Direct is closed; foreign group alone becomes authoritative.
+      await client.query('UPDATE vehicle_route_assignments SET active_to=clock_timestamp() WHERE id=$1',[assignment]);
+      expect((await read.directionEntitlements(direction)).vehicles).toEqual([]);
+      expect((await read.directionEntitlements(foreignDirection)).vehicles.map(v=>v.jeepneyId)).toEqual([jeepney]);
+      // Additional inherited group means conflict, not arbitrary first route.
+      await insert('fleet_groups',{id:otherGroup,operator_id:op,name:'Other group'});
+      await insert('fleet_group_jeepneys',{group_id:otherGroup,jeepney_id:jeepney});
+      await insert('vehicle_route_assignments',{group_id:otherGroup,route_id:route,assigned_by_user_id:owner});
+      expect((await read.directionEntitlements(direction)).vehicles).toEqual([]);
+      expect((await read.directionEntitlements(foreignDirection)).vehicles).toEqual([]);
+      // Direct assignment overrides both conflicting groups, even for a mapped
+      // status-only row without a durable position. Public SQL snapshot is empty.
+      await insert('vehicle_route_assignments',{jeepney_id:jeepney,route_id:route,assigned_by_user_id:owner});
+      await client.query(`UPDATE vehicle_latest_states SET traccar_position_id=NULL,fix_time=NULL,device_time=NULL,server_time=NULL,
+        latitude=NULL,longitude=NULL,speed_kph=NULL,heading=NULL,last_successful_update_at=NULL,fresh_until=NULL,observed_at=NULL,
+        location_status='UNKNOWN',location_reason='NO_FIX',route_direction_id=NULL,route_resolution='AMBIGUOUS',route_compliance='UNKNOWN',distance_m=NULL
+        WHERE jeepney_id=$1`,[jeepney]);
+      expect((await read.directionEntitlements(direction)).vehicles.map(v=>v.jeepneyId)).toEqual([jeepney]);
+      expect((await read.directionEntitlements(foreignDirection)).vehicles).toEqual([]);
+      expect((await read.direction(direction)).vehicles).toEqual([]);
+    } finally { await client.query('ROLLBACK TO SAVEPOINT direction_scope_union'); }
     await client.query("UPDATE vehicle_latest_states SET route_compliance='OFF_ROUTE',reentry_required=true,distance_m=400 WHERE jeepney_id=$1",[jeepney]);
     expect((await read.group(group,actor(owner,['OPERATOR']))).vehicles).toMatchObject([{routeId:route,directionId:null,routeCompliance:'OFF_ROUTE'}]);
     expect((await new AdminTrackingReadService(client).vehicle(jeepney)).vehicle).toMatchObject({routeId:route,directionId:null,routeCompliance:'OFF_ROUTE',deviationDistanceM:400});

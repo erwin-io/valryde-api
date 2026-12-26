@@ -18,6 +18,19 @@ function proxy(req,res,target,originHeader){
  const request=http.request({hostname:'127.0.0.1',port:target,path:req.url,method:req.method,headers:{...req.headers,host:'127.0.0.1:'+target,origin:originHeader}},reply=>{res.writeHead(reply.statusCode,reply.headers);reply.pipe(res);});
  request.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});req.pipe(request);
 }
+// A VALRYDE route opens in a compact native Ionic sheet. A button can be
+// logically visible to Playwright but physically below the tab bar; expand the
+// sheet using its real user handle until the action is pointer-accessible.
+async function revealSheetAction(page, action) {
+ const handle=page.locator('ion-modal.map-sheet .modal-handle');
+ for(let attempt=0;attempt<4;attempt++){
+  try{await action.click({trial:true,timeout:1500});return;}
+  catch(error){
+   if(attempt===3||error.name!=='TimeoutError')throw error;
+   await handle.click();
+  }
+ }
+}
 async function run(){
  const root=resolve(env.PROXIMITY_COMMUTER_DEV_BUILD??'');assert(root.includes('simulator-commuter'),'Select isolated actual commuter dev build');
  const apiPort=port('PROXIMITY_API_PORT'), gatewayPort=port('PROXIMITY_GATEWAY_PORT');
@@ -101,7 +114,10 @@ async function run(){
   await page.getByText('Enable nearby live tracking',{exact:true}).waitFor({timeout:30000});
   assert(!sent.some(f=>f.center),'No center transmission before consent');
   phase='consent control';console.log('BROWSER phase: '+phase);
-  await page.getByText('Enable nearby live tracking',{exact:true}).click();
+  const enableNearby=page.getByText('Enable nearby live tracking',{exact:true});
+  await revealSheetAction(page,enableNearby);
+  assert(!sent.some(f=>f.center),'Expanding route details must not grant location consent');
+  await enableNearby.click();
   phase='consent confirmation';console.log('BROWSER phase: '+phase);
   await page.getByText('Enable',{exact:true}).click();
   phase='consent enabled';console.log('BROWSER phase: '+phase);
@@ -137,7 +153,9 @@ async function run(){
   await page.evaluate(next=>window.__setSyntheticGeolocation(next),near);
   await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).mapVehicles().some(row=>row.tier==='live'),{},{timeout:30000});
   phase='stop consent';console.log('BROWSER phase: '+phase);
-  await page.getByText('Stop sharing nearby location',{exact:true}).click();
+  const stopNearby=page.getByText('Stop sharing nearby location',{exact:true});
+  await revealSheetAction(page,stopNearby);
+  await stopNearby.click();
   await page.getByText('Enable nearby live tracking',{exact:true}).waitFor({timeout:10000});
   // The current app can still display authorized non-proximity route snapshots.
   // Revocation requires that no new rider center is sent, not that GPS disappears.

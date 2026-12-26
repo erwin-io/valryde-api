@@ -76,7 +76,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-mobile-driver-operator
-          ref: 98f27e8e588c3e7fa7c83cc2a3672f1b1e62981c
+          ref: 9737cbcb232a20bc3ef3c1822785e51f019cc6aa
           path: simulator-driver
           persist-credentials: false
       - name: Start disposable fixture services (loopback only)
