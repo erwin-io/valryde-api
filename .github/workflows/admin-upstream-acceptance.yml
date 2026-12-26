@@ -74,13 +74,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-tracking-bridge
-          ref: 26539430366668f5c053f2089a2b5fd419524e70
+          ref: 95ec4193d969d7300a908c3cbe9bed5e5e3a14c3
           path: acceptance-bridge
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-web-admin
-          ref: 1101d877382f8232b59344266febed8356076f65
+          ref: 2c4b1b3ca8ac05ff243836e20cce638d969a4b8d
           path: acceptance-admin
           persist-credentials: false
       - name: Verify Bridge against this API migration set
@@ -100,7 +100,7 @@ jobs:
           set -euo pipefail
           npm run db:migrate
           VALRYDE_BRIDGE_CHECKOUT="$GITHUB_WORKSPACE/acceptance-bridge" node --import tsx scripts/admin-tracking-paired-smoke.ts
-      - name: Verify unchanged Admin in Chrome against Fastify
+      - name: Verify pinned Admin in Chrome against Fastify
         shell: bash
         env:
           NODE_ENV: development

@@ -63,8 +63,8 @@ try {
     return result.result.value;
   }
   async function signIn(email) {
-    await waitFor(() => evaluate('!!document.querySelector("input[type=email]") && !!document.querySelector("input[type=password]")'), 'sign-in form');
-    for (const [selector, value] of [['input[type=email]', email], ['input[type=password]', password]]) {
+    await waitFor(() => evaluate('!!document.querySelector("input[formcontrolname=email]") && !!document.querySelector("input[formcontrolname=password]")'), 'sign-in form');
+    for (const [selector, value] of [['input[formcontrolname=email]', email], ['input[formcontrolname=password]', password]]) {
       await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("input", {bubbles:true})); e.dispatchEvent(new Event("blur")); })()`);
     }
     await evaluate('document.querySelector("button[type=submit]").click()');
@@ -78,7 +78,7 @@ try {
   await evaluate(`document.querySelector('a[href="/system/reports/operations"]').click()`);
   await waitFor(() => evaluate('location.pathname === "/system/reports/operations" && document.body.innerText.includes("Export counts CSV") && document.body.innerText.includes("Ready")'), 'Admin operational snapshot and real API readiness');
   for (const [path, fixture] of [
-    ['/identity/users', 'dev.commuter@valryde.test'],
+    ['/identity/commuters', 'dev.commuter@valryde.test'],
     ['/fleet/drivers', 'dev.driver-a@valryde.test'],
     ['/fleet/operators', 'dev.operator-a@valryde.test'],
     ['/fleet/jeepneys', 'DEV-ACTIVE-01'],
@@ -90,7 +90,7 @@ try {
     await evaluate(`Array.from(document.querySelectorAll('a[href]')).find(el => el.getAttribute('href') === ${JSON.stringify(path)})?.click()`);
     await waitFor(() => evaluate(`location.pathname === ${JSON.stringify(path)} && document.body.innerText.includes(${JSON.stringify(fixture)})`), `fixture data at ${path}`);
   }
-  console.log('PASS: unchanged Web Admin, non-Admin denied, Admin signed in; dashboard, operational snapshot and 8 business screens loaded seeded Fastify/PostGIS data.');
+  console.log('PASS: pinned Web Admin, non-Admin denied, Admin signed in; dashboard, operational snapshot and 8 business screens loaded seeded Fastify/PostGIS data.');
 } catch (error) {
   if (!browserPort && lastError) console.error(lastError);
   throw error;
