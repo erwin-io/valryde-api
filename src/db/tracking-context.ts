@@ -86,6 +86,8 @@ export interface ContextMutation<T> {
   lockAnchors?(client: pg.PoolClient): Promise<void>;
   /** Business change and audit on the locked READ COMMITTED transaction. */
   apply(client: pg.PoolClient, affected: string[]): Promise<T>;
+  /** Requests and idempotent mutations can hold the same locks without changing telemetry context. */
+  shouldBump?(value: T): boolean;
 }
 
 /**
@@ -113,7 +115,7 @@ export async function runContextMutation<T>(pool: pg.Pool, mutation: ContextMuta
       const currentKeys = await trackingContextKeys(client, current);
       if ([...currentKeys].every((key) => locked.has(key))) {
         const value = await mutation.apply(client, current);
-        await bumpTrackingContexts(client, current);
+        if (mutation.shouldBump?.(value) !== false) await bumpTrackingContexts(client, current);
         await client.query('COMMIT');
         outcome = { done: true, value };
       } else {

@@ -1,3 +1,5 @@
+import { routeChangeRequestRoutes } from './routes/route-change-request-routes.js';
+import { RouteAssignmentService } from './services/route-assignment-service.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import argon2 from 'argon2';
 import cors from '@fastify/cors';
@@ -301,6 +303,7 @@ export async function buildApp(options: BuildAppOptions) {
       prefix: '/api',
       transitService: new TransitService(pool),
     });
+    await app.register(routeChangeRequestRoutes, { prefix: '/api', service: new RouteAssignmentService(pool) });
     await app.register(operatingPlanRoutes, { prefix: '/api', service: new OperatingPlanService(pool) });
     await app.register(transitExplorerRoutes, { prefix: '/api', explorer: new TransitExplorerService(pool) });
     await app.register(vehicleWorkflowRoutes, {

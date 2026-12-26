@@ -406,7 +406,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         tags: [OpenApiTags.transit],
         operationId: 'assignTransitRoute',
         summary: 'Assign an active route',
-        description: 'OPERATOR-only assignment of one active route to an owned jeepney or fleet group.',
+        description: 'Initial assignment only for an owned jeepney or fleet group. A different currently assigned route requires an approved route-change request.',
         security: [{ bearerAuth: [] }],
         body: Type.Object(
           {

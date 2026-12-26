@@ -74,6 +74,11 @@ business fields only; account email and `userId` are not exposed through the gro
 - `PATCH /admin/route-directions/{directionId}` — `updateRouteDirection`
 - `POST /route-assignments` — `assignTransitRoute`
 - `GET /route-assignments` — `listRouteAssignments`
+- `POST /route-change-requests` — `submitRouteChangeRequest`
+- `GET /route-change-requests` — `listRouteChangeRequests`
+- `GET /route-change-requests/{requestId}` — `getRouteChangeRequest`
+- `POST /route-change-requests/{requestId}/withdraw` — `withdrawRouteChangeRequest`
+- `PATCH /admin/route-change-requests/{requestId}/review` — `reviewRouteChangeRequest`
 - `GET /admin/route-directions/{directionId}/assignment-impact` — `getRouteDirectionAssignmentImpact`
 - `GET /jeepneys/{jeepneyId}/effective-route` — `getJeepneyEffectiveRoute`
 

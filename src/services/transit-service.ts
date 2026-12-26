@@ -13,6 +13,10 @@ import type {
 } from '../domain/transit.js';
 import { lockTrackingAnchors, type QueryExecutor, runContextMutation } from '../db/tracking-context.js';
 import { ApiError } from '../lib/api-error.js';
+import { effectiveRouteDecisions } from './effective-route-decisions.js';
+import { RouteAssignmentService, mapAssignment, type AssignmentRow } from './route-assignment-service.js';
+
+export { effectiveRouteDecisions } from './effective-route-decisions.js';
 
 interface RouteRow {
   id: string;
@@ -36,17 +40,6 @@ interface DirectionRow {
   status: RecordStatus;
   created_at: Date;
   updated_at: Date;
-}
-
-interface AssignmentRow {
-  id: string;
-  jeepney_id: string | null;
-  group_id: string | null;
-  route_id: string;
-  route_direction_id: string | null;
-  assigned_by_user_id: string;
-  active_from: Date;
-  active_to: Date | null;
 }
 
 interface EffectiveRouteRow extends RouteRow {
@@ -314,102 +307,7 @@ export class TransitService {
     actor: User,
     input: { routeId: string; jeepneyId?: string; groupId?: string },
   ): Promise<VehicleRouteAssignment> {
-    if ((input.jeepneyId === undefined) === (input.groupId === undefined)) {
-      throw new ApiError(400, 'VALIDATION_ERROR', 'Exactly one assignment target is required');
-    }
-    await this.requireRoute(input.routeId, true);
-    const operatorId = await this.actorOperator(actor);
-    if (input.jeepneyId !== undefined) {
-      await this.requireOwned('jeepneys', input.jeepneyId, operatorId);
-    } else {
-      await this.requireOwned('fleet_groups', requireValue(input.groupId), operatorId);
-    }
-
-    try {
-      return await runContextMutation(this.pool, {
-        affected: (executor) =>
-          input.jeepneyId !== undefined
-            ? Promise.resolve([input.jeepneyId])
-            : groupJeepneys(executor, requireValue(input.groupId)),
-        lockAnchors: async (client) => {
-          if (input.groupId !== undefined) {
-            await lockTrackingAnchors(client, 'group', [input.groupId]);
-          }
-          await lockTrackingAnchors(client, 'route', [input.routeId]);
-          // The route anchor also serializes approved-plan projection changes.
-          await this.requireRoute(input.routeId, true, client);
-        },
-        apply: (client) => this.applyRouteAssignment(client, actor, input),
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ApiError(409, 'ROUTE_ASSIGNMENT_CONFLICT', 'An active route assignment already exists');
-      }
-      throw error;
-    }
-  }
-
-  private async applyRouteAssignment(
-    client: pg.PoolClient,
-    actor: User,
-    input: { routeId: string; jeepneyId?: string; groupId?: string },
-  ): Promise<VehicleRouteAssignment> {
-    if (input.jeepneyId !== undefined) {
-      await client.query('SELECT 1 FROM jeepneys WHERE id = $1 FOR UPDATE', [input.jeepneyId]);
-    } else {
-      await client.query('SELECT 1 FROM fleet_groups WHERE id = $1 FOR UPDATE', [input.groupId]);
-      await client.query(
-        `SELECT j.id
-         FROM fleet_group_jeepneys fgj
-         JOIN jeepneys j ON j.id = fgj.jeepney_id
-         WHERE fgj.group_id = $1
-         ORDER BY j.id
-         FOR UPDATE OF j`,
-        [input.groupId],
-      );
-      const conflict = await client.query(
-        `SELECT target_membership.jeepney_id
-         FROM fleet_group_jeepneys target_membership
-         JOIN fleet_group_jeepneys other_membership
-           ON other_membership.jeepney_id = target_membership.jeepney_id
-          AND other_membership.group_id <> target_membership.group_id
-         JOIN vehicle_route_assignments other_assignment
-           ON other_assignment.group_id = other_membership.group_id
-          AND other_assignment.active_to IS NULL
-         WHERE target_membership.group_id = $1
-         LIMIT 1`,
-        [input.groupId],
-      );
-      if (conflict.rowCount !== 0) {
-        throw new ApiError(
-          409,
-          'ROUTE_ASSIGNMENT_CONFLICT',
-          'Group assignment would give a jeepney more than one active group route',
-        );
-      }
-    }
-    await client.query(
-      `UPDATE vehicle_route_assignments SET active_to = now()
-       WHERE active_to IS NULL
-         AND (($1::uuid IS NOT NULL AND jeepney_id = $1) OR ($2::uuid IS NOT NULL AND group_id = $2))`,
-      [input.jeepneyId ?? null, input.groupId ?? null],
-    );
-    const result = await client.query<AssignmentRow>(
-      `INSERT INTO vehicle_route_assignments(
-         jeepney_id, group_id, route_id, assigned_by_user_id
-       ) VALUES ($1, $2, $3, $4) RETURNING *`,
-      [input.jeepneyId ?? null, input.groupId ?? null, input.routeId, actor.id],
-    );
-    const assignment = mapAssignment(requireRow(result.rows[0]));
-    await this.audit(
-      actor.id,
-      'VEHICLE_ROUTE_ASSIGNED',
-      input.jeepneyId === undefined ? 'FLEET_GROUP' : 'JEEPNEY',
-      input.jeepneyId ?? requireValue(input.groupId),
-      { routeId: input.routeId },
-      client,
-    );
-    return assignment;
+    return new RouteAssignmentService(this.pool).assignInitial(actor, input);
   }
 
   async listRouteAssignments(
@@ -664,12 +562,6 @@ const directionSelect = `SELECT rd.id, rd.route_id, rd.direction_label, rd.origi
   rd.status, rd.created_at, rd.updated_at
   FROM route_directions rd JOIN transit_routes tr ON tr.id = rd.route_id`;
 
-function groupJeepneys(executor: QueryExecutor, groupId: string): Promise<string[]> {
-  return executor
-    .query<{ id: string }>('SELECT jeepney_id AS id FROM fleet_group_jeepneys WHERE group_id = $1', [groupId])
-    .then((result) => result.rows.map((row) => row.id));
-}
-
 // Every jeepney with an active direct or group assignment to the direction or route: a superset of
 // those whose effective route uses it, which is safe for locking and bumping.
 function assignedJeepneys(
@@ -696,52 +588,6 @@ type EffectiveRouteSource = EffectiveRoute['source'] | 'CONFLICT';
 // Canonical effective-route decision (frozen contract): an active direct jeepney assignment wins;
 // otherwise exactly one active fleet-group assignment is inherited; more than one is CONFLICT;
 // none leaves source NULL. `jeepneyScope` is a trusted SQL predicate over alias `jeepney`.
-export function effectiveRouteDecisions(jeepneyScope: string): string {
-  return `scoped_jeepneys AS (
-    SELECT jeepney.id, jeepney.plate_no FROM jeepneys jeepney WHERE ${jeepneyScope}
-  ),
-  direct_active AS (
-    SELECT assignment.id, assignment.jeepney_id, assignment.route_id
-    FROM vehicle_route_assignments assignment
-    JOIN scoped_jeepneys scoped ON scoped.id = assignment.jeepney_id
-    WHERE assignment.active_to IS NULL
-  ),
-  group_active AS (
-    SELECT membership.jeepney_id,
-      (array_agg(assignment.id ORDER BY assignment.active_from DESC, assignment.id))[1] AS assignment_id,
-      (array_agg(assignment.group_id ORDER BY assignment.active_from DESC, assignment.id))[1] AS group_id,
-      (array_agg(assignment.route_id ORDER BY assignment.active_from DESC, assignment.id))[1]
-        AS route_id,
-      array_agg(assignment.route_id) AS route_ids,
-      count(*) AS assignment_count
-    FROM scoped_jeepneys scoped
-    JOIN fleet_group_jeepneys membership ON membership.jeepney_id = scoped.id
-    JOIN vehicle_route_assignments assignment
-      ON assignment.group_id = membership.group_id AND assignment.active_to IS NULL
-    GROUP BY membership.jeepney_id
-  ),
-  effective_route_decisions AS (
-    SELECT scoped.id AS jeepney_id, scoped.plate_no,
-      CASE
-        WHEN direct.id IS NOT NULL THEN 'DIRECT'
-        WHEN inherited.assignment_count = 1 THEN 'GROUP'
-        WHEN inherited.assignment_count > 1 THEN 'CONFLICT'
-      END AS source,
-      CASE
-        WHEN direct.id IS NOT NULL THEN direct.id
-        WHEN inherited.assignment_count = 1 THEN inherited.assignment_id
-      END AS assignment_id,
-      CASE WHEN direct.id IS NULL AND inherited.assignment_count = 1 THEN inherited.group_id END AS group_id,
-      CASE
-        WHEN direct.id IS NOT NULL THEN direct.route_id
-        WHEN inherited.assignment_count = 1 THEN inherited.route_id
-      END AS route_id,
-      CASE WHEN direct.id IS NULL THEN inherited.route_ids END AS inherited_route_ids
-    FROM scoped_jeepneys scoped
-    LEFT JOIN direct_active direct ON direct.jeepney_id = scoped.id
-    LEFT JOIN group_active inherited ON inherited.jeepney_id = scoped.id
-  )`;
-}
 
 function mapRoute(row: RouteRow): TransitRoute {
   return {
@@ -768,19 +614,6 @@ function mapDirection(row: DirectionRow): RouteDirection {
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  };
-}
-
-function mapAssignment(row: AssignmentRow): VehicleRouteAssignment {
-  return {
-    id: row.id,
-    jeepneyId: row.jeepney_id,
-    groupId: row.group_id,
-    routeId: row.route_id,
-    routeDirectionId: row.route_direction_id,
-    assignedByUserId: row.assigned_by_user_id,
-    activeFrom: row.active_from,
-    activeTo: row.active_to,
   };
 }
 
@@ -847,11 +680,6 @@ export function validateLineString(geometry: LineStringGeometry): void {
 function requireRow<T>(row: T | undefined): T {
   if (row === undefined) throw new Error('Database operation returned no row');
   return row;
-}
-
-function requireValue<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error('Required value is missing');
-  return value;
 }
 
 function isUniqueViolation(error: unknown): boolean {

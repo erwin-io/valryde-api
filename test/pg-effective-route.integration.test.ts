@@ -8,6 +8,14 @@ import type { AppConfig } from '../src/config.js';
 import type { User } from '../src/domain/identity.js';
 import { PgIdentityRepository } from '../src/repositories/pg-identity-repository.js';
 
+interface RequestFixture {
+  id:string; status:'PENDING'|'APPROVED'|'REJECTED'|'WITHDRAWN'; currentAssignmentId:string; approvedAssignmentId:string|null;
+  groupName:string|null; operatorName:string; submittedByName:string;
+}
+interface ErrorFixture {error:{code:string}}
+interface AssignmentFixture {assignment:{id:string;routeId:string}}
+interface RequestPayload {routeId:string;jeepneyId?:string;groupId?:string;reason?:string}
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const databaseSchema = process.env.TEST_DATABASE_SCHEMA ?? 'dbo';
 const describeDatabase = databaseUrl === undefined ? describe.skip : describe;
@@ -52,6 +60,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
   afterAll(async () => {
     if (userIds.length > 0) {
       await pool.query('DELETE FROM audit_logs WHERE actor_user_id = ANY($1::uuid[])', [userIds]);
+      await pool.query('DELETE FROM route_change_requests WHERE submitted_by_user_id=ANY($1::uuid[])',[userIds]);
       await pool.query(
         'DELETE FROM vehicle_route_assignments WHERE assigned_by_user_id = ANY($1::uuid[])',
         [userIds],
@@ -165,7 +174,21 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const jeepneyId = await createJeepney('REASSIGN');
     const first = await assignRoute({ jeepneyId, routeId: routeOf(firstDirectionId) });
     const firstAssignmentId = first.json<{ assignment: { id: string } }>().assignment.id;
-    await assignRoute({ jeepneyId, routeId: routeOf(secondDirectionId) });
+    const before=await pool.query('SELECT tracking_context_version FROM jeepneys WHERE id=$1',[jeepneyId]);
+    const same=await assignRoute({jeepneyId,routeId:routeOf(firstDirectionId)});
+    expect(same.json<AssignmentFixture>().assignment.id).toBe(firstAssignmentId);
+    expect((await pool.query('SELECT tracking_context_version FROM jeepneys WHERE id=$1',[jeepneyId])).rows).toEqual(before.rows);
+    const bypass=await assignRoute({jeepneyId,routeId:routeOf(secondDirectionId)},409);
+    expect(bypass.json<ErrorFixture>().error.code).toBe('ROUTE_CHANGE_REQUEST_REQUIRED');
+    const submitted=await submitRequest({jeepneyId,routeId:routeOf(secondDirectionId),reason:'Change route'});
+    expect(submitted.status).toBe('PENDING');
+    expect(submitted.currentAssignmentId).toBe(firstAssignmentId);
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(routeOf(firstDirectionId));
+    expect((await pool.query('SELECT tracking_context_version FROM jeepneys WHERE id=$1',[jeepneyId])).rows).toEqual(before.rows);
+    expect((await submitRequest({jeepneyId,routeId:routeOf(secondDirectionId)},409)).error.code).toBe('ROUTE_CHANGE_REQUEST_PENDING');
+    const decision=await reviewRequest(submitted.id,'APPROVED');
+    expect(decision.status).toBe('APPROVED');
+    expect(decision.approvedAssignmentId).not.toBe(firstAssignmentId);
 
     const effective = await getEffectiveRoute(jeepneyId);
     expect(effective?.routeId).toBe(routeOf(secondDirectionId));
@@ -180,6 +203,112 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     expect(history.rows.find((row) => row.id === firstAssignmentId)?.active_to).toBeInstanceOf(Date);
     expect(history.rows.filter((row) => row.active_to === null)).toHaveLength(1);
   });
+
+  it('guards group changes and preserves direct-over-group while pending, on rejection, withdrawal and approval',async()=>{
+    const a=routeOf(await createDirection('REQUEST-GROUP-A')),b=routeOf(await createDirection('REQUEST-GROUP-B'));
+    const groupId=await createGroup('Request Group'),jeepneyId=await createJeepney('REQUEST-GROUP'),direct=await createJeepney('REQUEST-DIRECT');
+    await addJeepneyToGroup(groupId,jeepneyId);
+    await addJeepneyToGroup(groupId,direct);
+    await assignRoute({jeepneyId:direct,routeId:a});
+    await assignRoute({groupId,routeId:a});
+    expect((await assignRoute({groupId,routeId:b},409)).json<ErrorFixture>().error.code).toBe('ROUTE_CHANGE_REQUEST_REQUIRED');
+    const first=await submitRequest({groupId,routeId:b});
+    const foreign=await createUser('OPERATOR','Foreign request operator');
+    const privateRead=await app.inject({method:'GET',url:'/api/route-change-requests/'+first.id,headers:auth(token(foreign))});
+    expect(privateRead.statusCode).toBe(404);
+    const forbiddenReview=await app.inject({method:'PATCH',url:'/api/admin/route-change-requests/'+first.id+'/review',headers:auth(token(operator)),payload:{decision:'APPROVED'}});
+    expect(forbiddenReview.statusCode).toBe(403);
+    const list=await app.inject({method:'GET',url:'/api/route-change-requests?groupId='+groupId+'&status=PENDING&page=1&pageSize=1',headers:auth(token(admin))});
+    expect(list.statusCode).toBe(200);
+    const listed=list.json<{requests:RequestFixture[]}>().requests;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({id:first.id,routeId:b,currentRouteId:a,groupId});
+    expect(typeof listed[0]?.groupName).toBe('string');
+    expect(typeof listed[0]?.operatorName).toBe('string');
+    expect(typeof listed[0]?.submittedByName).toBe('string');
+    expect((await reviewRequest(first.id,'REJECTED','Not approved')).status).toBe('REJECTED');
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(a);
+    const second=await submitRequest({groupId,routeId:b});
+    const withdrawal=await app.inject({method:'POST',url:'/api/route-change-requests/'+second.id+'/withdraw',headers:auth(token(operator)),remoteAddress:nextRemoteAddress()});
+    expect(withdrawal.statusCode).toBe(200);
+    expect(withdrawal.json<{request:RequestFixture}>().request.status).toBe('WITHDRAWN');
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(a);
+    const final=await submitRequest({groupId,routeId:b});
+    const decisions=await Promise.all([reviewRequest(final.id,'APPROVED',undefined,null),reviewRequest(final.id,'APPROVED',undefined,null)]);
+    expect(decisions.map(d=>'status' in d?d.status:d.error.code).sort()).toEqual(['APPROVED','ROUTE_CHANGE_REQUEST_NOT_PENDING']);
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(b);
+    expect((await getEffectiveRoute(direct))?.routeId).toBe(a);
+  },15000);
+
+  it('approves an inherited-to-direct override without changing the group and rejects stale current assignments',async()=>{
+    const a=routeOf(await createDirection('REQUEST-OVERRIDE-A')),b=routeOf(await createDirection('REQUEST-OVERRIDE-B'));
+    const groupId=await createGroup('Override'),jeepneyId=await createJeepney('REQUEST-OVERRIDE'),other=await createJeepney('REQUEST-STALE');
+    await addJeepneyToGroup(groupId,jeepneyId);
+    await addJeepneyToGroup(groupId,other);
+    const original=await assignRoute({groupId,routeId:a});
+    const groupAssignmentId=original.json<AssignmentFixture>().assignment.id;
+    expect((await assignRoute({jeepneyId,routeId:b},409)).json<ErrorFixture>().error.code).toBe('ROUTE_CHANGE_REQUEST_REQUIRED');
+    const override=await submitRequest({jeepneyId,routeId:b});
+    expect(override.currentAssignmentId).toBe(groupAssignmentId);
+    expect((await reviewRequest(override.id,'APPROVED')).status).toBe('APPROVED');
+    expect(await getEffectiveRoute(jeepneyId)).toMatchObject({routeId:b,source:'DIRECT'});
+    expect(await getEffectiveRoute(other)).toMatchObject({routeId:a,source:'GROUP'});
+    const stale=await submitRequest({jeepneyId:other,routeId:b});
+    const groupChange=await submitRequest({groupId,routeId:b});
+    await reviewRequest(groupChange.id,'APPROVED');
+    expect((await reviewRequest(stale.id,'APPROVED',undefined,409)).error.code).toBe('ROUTE_CHANGE_REQUEST_STALE');
+    expect(await getEffectiveRoute(other)).toMatchObject({routeId:b,source:'GROUP'});
+  });
+
+  it('revalidates destination and target ownership on approval, with no change when blocked',async()=>{
+    const a=routeOf(await createDirection('REQUEST-GUARD-A')),b=routeOf(await createDirection('REQUEST-GUARD-B'));
+    const jeepneyId=await createJeepney('REQUEST-GUARD');
+    const assignment=await assignRoute({jeepneyId,routeId:a});
+    const oldAssignmentId=assignment.json<AssignmentFixture>().assignment.id;
+    const request=await submitRequest({jeepneyId,routeId:b});
+    await pool.query("UPDATE transit_routes SET status='INACTIVE' WHERE id=$1",[b]);
+    expect((await reviewRequest(request.id,'APPROVED',undefined,409)).error.code).toBe('ROUTE_NOT_APPROVED');
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(a);
+    await pool.query("UPDATE transit_routes SET status='ACTIVE' WHERE id=$1",[b]);
+    const foreign=await createUser('OPERATOR','Foreign target owner');
+    const owner=(await pool.query<{operator_id:string}>('SELECT operator_id FROM jeepneys WHERE id=$1',[jeepneyId])).rows[0]!.operator_id;
+    const foreignId=(await pool.query<{id:string}>('SELECT id FROM operators WHERE owner_user_id=$1',[foreign.id])).rows[0]!.id;
+    await pool.query('UPDATE jeepneys SET operator_id=$2 WHERE id=$1',[jeepneyId,foreignId]);
+    try{expect((await reviewRequest(request.id,'APPROVED',undefined,409)).error.code).toBe('ROUTE_CHANGE_REQUEST_STALE');}
+    finally{await pool.query('UPDATE jeepneys SET operator_id=$2 WHERE id=$1',[jeepneyId,owner]);}
+    const pending=await app.inject({method:'GET',url:'/api/route-change-requests/'+request.id,headers:auth(token(admin))});
+    expect(pending.json<{request:RequestFixture}>().request).toMatchObject({status:'PENDING',currentAssignmentId:oldAssignmentId,approvedAssignmentId:null});
+    await reviewRequest(request.id,'REJECTED','Owner changed');
+  });
+
+  it('removing inherited membership preserves route directly and prevents later immediate reassignment',async()=>{
+    const a=routeOf(await createDirection('REQUEST-REMOVAL-A')),b=routeOf(await createDirection('REQUEST-REMOVAL-B'));
+    const jeepneyId=await createJeepney('REQUEST-REMOVAL'),groupId=await createGroup('Removal A'),otherGroup=await createGroup('Removal B');
+    await addJeepneyToGroup(groupId,jeepneyId);
+    const prior=await assignRoute({groupId,routeId:a});
+    await assignRoute({groupId:otherGroup,routeId:b});
+    const removal=await app.inject({method:'DELETE',url:'/api/fleet-groups/'+groupId+'/jeepneys/'+jeepneyId,headers:auth(token(operator)),remoteAddress:nextRemoteAddress()});
+    expect(removal.statusCode).toBe(204);
+    expect(await getEffectiveRoute(jeepneyId)).toMatchObject({source:'DIRECT',routeId:a});
+    expect((await assignRoute({jeepneyId,routeId:b},409)).json<ErrorFixture>().error.code).toBe('ROUTE_CHANGE_REQUEST_REQUIRED');
+    await addJeepneyToGroup(otherGroup,jeepneyId);
+    expect(await getEffectiveRoute(jeepneyId)).toMatchObject({source:'DIRECT',routeId:a});
+    expect((await pool.query("SELECT route_id FROM vehicle_route_assignments WHERE id=$1 AND active_to IS NULL",[prior.json<AssignmentFixture>().assignment.id])).rows).toEqual([{route_id:a}]);
+    expect((await pool.query<{count:number}>("SELECT count(*)::int count FROM audit_logs WHERE entity_id=$1 AND action='VEHICLE_ROUTE_PRESERVED_ON_GROUP_REMOVAL'",[jeepneyId])).rows[0]?.count).toBe(1);
+  },15000);
+
+  it('serializes concurrent first assignment attempts for different routes without a direct replacement',async()=>{
+    const a=routeOf(await createDirection('REQUEST-RACE-A')),b=routeOf(await createDirection('REQUEST-RACE-B'));
+    const jeepneyId=await createJeepney('REQUEST-RACE');
+    const responses=await Promise.all([a,b].map(routeId=>app.inject({method:'POST',url:'/api/route-assignments',
+      remoteAddress:nextRemoteAddress(),headers:auth(token(operator)),payload:{routeId,jeepneyId}})));
+    expect(responses.map(r=>r.statusCode).sort()).toEqual([201,409]);
+    const winner=responses.find(r=>r.statusCode===201)!.json<AssignmentFixture>().assignment;
+    expect(responses.find(r=>r.statusCode===409)!.json<ErrorFixture>().error.code).toBe('ROUTE_CHANGE_REQUEST_REQUIRED');
+    expect((await getEffectiveRoute(jeepneyId))?.routeId).toBe(winner.routeId);
+    const history=await pool.query('SELECT id FROM vehicle_route_assignments WHERE jeepney_id=$1',[jeepneyId]);
+    expect(history.rows).toEqual([{id:winner.id}]);
+  },15000);
 
   it('allows an authorized Driver when the jeepney belongs to multiple groups and denies an unrelated Driver', async () => {
     const assignedDriver = await createUser('DRIVER', 'Assigned Effective Route Driver');
@@ -228,7 +357,8 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     await addJeepneyToGroup(groupId, overriddenJeepneyId);
     await assignRoute({ jeepneyId: directJeepneyId, routeId: routeOf(targetDirectionId) });
     await assignRoute({ groupId, routeId: routeOf(targetDirectionId) });
-    await assignRoute({ jeepneyId: overriddenJeepneyId, routeId: routeOf(overrideDirectionId) });
+    const override=await submitRequest({jeepneyId:overriddenJeepneyId,routeId:routeOf(overrideDirectionId)});
+    await reviewRequest(override.id,'APPROVED');
 
     const otherOperator = await createUser('OPERATOR', 'Other Assignment Operator');
     const otherJeepneyResponse = await app.inject({
@@ -480,6 +610,21 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     return response;
   }
 
+  async function submitRequest(payload:RequestPayload,expectedStatus?:201):Promise<RequestFixture>;
+  async function submitRequest(payload:RequestPayload,expectedStatus:409):Promise<ErrorFixture>;
+  async function submitRequest(payload:RequestPayload,expectedStatus=201):Promise<RequestFixture|ErrorFixture>{
+    const response=await app.inject({method:'POST',url:'/api/route-change-requests',remoteAddress:nextRemoteAddress(),headers:auth(token(operator)),payload});
+    expect(response.statusCode).toBe(expectedStatus);
+    return expectedStatus===201?response.json<{request:RequestFixture}>().request:response.json<ErrorFixture>();
+  }
+  async function reviewRequest(id:string,decision:'APPROVED'|'REJECTED',reviewNotes?:string,expectedStatus?:200):Promise<RequestFixture>;
+  async function reviewRequest(id:string,decision:'APPROVED'|'REJECTED',reviewNotes:string|undefined,expectedStatus:409):Promise<ErrorFixture>;
+  async function reviewRequest(id:string,decision:'APPROVED'|'REJECTED',reviewNotes:string|undefined,expectedStatus:null):Promise<RequestFixture|ErrorFixture>;
+  async function reviewRequest(id:string,decision:'APPROVED'|'REJECTED',reviewNotes?:string,expectedStatus:number|null=200):Promise<RequestFixture|ErrorFixture>{
+    const response=await app.inject({method:'PATCH',url:'/api/admin/route-change-requests/'+id+'/review',remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{decision,...(reviewNotes?{reviewNotes}:{})}});
+    if(expectedStatus!==null)expect(response.statusCode).toBe(expectedStatus);
+    return response.statusCode===200?response.json<{request:RequestFixture}>().request:response.json<ErrorFixture>();
+  }
   async function getEffectiveRoute(jeepneyId: string): Promise<{
     source: 'DIRECT' | 'GROUP';
     groupId: string | null;

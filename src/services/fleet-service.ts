@@ -13,6 +13,7 @@ import type {
 } from '../domain/fleet.js';
 import { lockTrackingAnchors, type QueryExecutor, runContextMutation } from '../db/tracking-context.js';
 import { ApiError } from '../lib/api-error.js';
+import { RouteAssignmentService } from './route-assignment-service.js';
 
 interface JeepneyRow {
   id: string;
@@ -680,6 +681,7 @@ export class FleetService {
       apply: async (client) => {
         await client.query('SELECT 1 FROM fleet_groups WHERE id = $1 FOR UPDATE', [groupId]);
         await client.query('SELECT 1 FROM jeepneys WHERE id = $1 FOR UPDATE', [jeepneyId]);
+        await new RouteAssignmentService(this.pool).preserveInheritedRouteOnRemoval(client,actor,jeepneyId,groupId);
         const removed = await client.query(
           'DELETE FROM fleet_group_jeepneys WHERE group_id = $1 AND jeepney_id = $2 RETURNING 1',
           [groupId, jeepneyId],

@@ -1,6 +1,6 @@
 # Agent A — G7 Route-Change Requests: Contract Proposal
 
-**Status:** PROPOSED — review only. Nothing here is implemented: no migration, no endpoint.
+**Status:** SUPERSEDED historical proposal. The approved implemented route-assignment request contract is [Route change requests](ROUTE_CHANGE_REQUESTS.md); the following proposal is not the live API.
 **Checklist:** ID 52 (Agent D submitter), Admin review (Agent E), backend gap G7 · **Base:** `main` `827738c0f2c33ad3082f6a4a38a8e35669d4b0ea` · **Date:** 2026-10-22
 
 ## 1. Approved sources this proposal follows

@@ -520,7 +520,7 @@ export const fleetRoutes: FastifyPluginAsync<FleetRoutesOptions> = async (instan
         operationId: 'removeJeepneyFromFleetGroup',
         summary: 'Remove a jeepney from a fleet group',
         description:
-          'Atomically removes an existing membership. The jeepney effective route is resolved from the remaining direct/group assignments after commit.',
+          'Atomically removes an existing membership. If this is the only effective inherited route, it is preserved as a direct assignment in the same transaction; a different route requires approval.',
         security: [{ bearerAuth: [] }],
         params: GroupJeepneyParams,
         response: {

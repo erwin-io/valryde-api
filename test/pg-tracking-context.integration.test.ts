@@ -15,6 +15,7 @@ import { PgIdentityRepository } from '../src/repositories/pg-identity-repository
 import { FleetService } from '../src/services/fleet-service.js';
 import { TrackingContextService } from '../src/services/tracking-context-service.js';
 import { TrackingVisibilityService } from '../src/services/tracking-visibility-service.js';
+import { RouteAssignmentService } from '../src/services/route-assignment-service.js';
 import { TransitService } from '../src/services/transit-service.js';
 import { VehicleWorkflowService } from '../src/services/vehicle-workflow-service.js';
 
@@ -34,6 +35,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
   });
   const repository = new PgIdentityRepository(pool);
   const transit = new TransitService(pool);
+  const requests=new RouteAssignmentService(pool);
   const fleet = new FleetService(pool);
   const workflow = new VehicleWorkflowService(pool);
   const context = new TrackingContextService(transit);
@@ -65,6 +67,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     await pool.query('DELETE FROM gps_setup_requests WHERE jeepney_id = ANY($1::uuid[])', [jeepneyIds]);
     await pool.query('DELETE FROM vehicle_applications WHERE jeepney_id = ANY($1::uuid[])', [jeepneyIds]);
     await pool.query('DELETE FROM audit_logs WHERE actor_user_id = ANY($1::uuid[])', [userIds]);
+    await pool.query('DELETE FROM route_change_requests WHERE submitted_by_user_id=ANY($1::uuid[])',[userIds]);
     await pool.query(
       'DELETE FROM vehicle_route_assignments WHERE assigned_by_user_id = ANY($1::uuid[])',
       [userIds],
@@ -175,8 +178,11 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
   it('T11: an A→B→A route change advances the version on every change', async () => {
     const jeepneyId = await createJeepney();
     const versions = [(await state(jeepneyId)).version];
-    for (const routeDirectionId of [directionId, otherDirectionId, directionId]) {
-      await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(routeDirectionId) });
+    await transit.assignRoute(operator,{jeepneyId,routeId:routeFor(directionId)});
+    versions.push((await state(jeepneyId)).version);
+    for (const routeDirectionId of [otherDirectionId, directionId]) {
+      const request=await requests.submit(operator,{jeepneyId,routeId:routeFor(routeDirectionId)});
+      await requests.review(admin,request.id,'APPROVED');
       versions.push((await state(jeepneyId)).version);
     }
     expect(versions).toEqual(['1', '2', '3', '4']);
@@ -744,7 +750,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       await Promise.all([assignment, removal]);
     });
     expect(await versions([removed, kept])).toEqual([3, 2]);
-    expect(await transit.resolveEffectiveRoute(removed)).toBeNull();
+    expect(await transit.resolveEffectiveRoute(removed)).toMatchObject({source:'DIRECT',routeId:routeFor(directionId)});
     expect(await transit.resolveEffectiveRoute(kept)).toMatchObject({ source: 'GROUP', groupId });
   });
 
@@ -795,8 +801,9 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const groupId = await createGroup(members);
     const previous = await transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
     const before = await versions(members);
+    const request=await requests.submit(operator,{groupId,routeId:routeFor(otherDirectionId)});
     await injectAuditError(groupId, 'P0001', 1_000, () =>
-      expect(transit.assignRoute(operator, { groupId, routeId: routeFor(otherDirectionId) })).rejects.toMatchObject({
+      expect(requests.review(admin,request.id,'APPROVED')).rejects.toMatchObject({
         code: 'P0001',
       }),
     );
@@ -811,10 +818,13 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
   it('T13: a failed membership removal keeps the membership and version', async () => {
     const jeepneyId = await createJeepney();
     const groupId = await createGroup([jeepneyId]);
+    await transit.assignRoute(operator,{groupId,routeId:routeFor(directionId)});
     await injectAuditError(groupId, 'P0001', 1_000, () =>
       expect(fleet.removeGroupJeepney(operator, groupId, jeepneyId)).rejects.toMatchObject({ code: 'P0001' }),
     );
-    expect(await versions([jeepneyId])).toEqual([1]);
+    expect(await versions([jeepneyId])).toEqual([2]);
+    expect(await transit.resolveEffectiveRoute(jeepneyId)).toMatchObject({source:'GROUP',groupId,routeId:routeFor(directionId)});
+    expect((await pool.query('SELECT 1 FROM vehicle_route_assignments WHERE jeepney_id=$1',[jeepneyId])).rowCount).toBe(0);
     const membership = await pool.query('SELECT 1 FROM fleet_group_jeepneys WHERE group_id = $1', [groupId]);
     expect(membership.rowCount).toBe(1);
   });

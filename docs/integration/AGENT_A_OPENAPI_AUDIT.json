@@ -8679,7 +8679,7 @@
         "tags": [
           "05 — Fleet Groups & Membership"
         ],
-        "description": "Atomically removes an existing membership. The jeepney effective route is resolved from the remaining direct/group assignments after commit.",
+        "description": "Atomically removes an existing membership. If this is the only effective inherited route, it is preserved as a direct assignment in the same transaction; a different route requires approval.",
         "parameters": [
           {
             "schema": {
@@ -8839,6 +8839,49 @@
             }
           },
           "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
             "description": "Machine-readable API error response.",
             "content": {
               "application/json": {
@@ -13053,7 +13096,7 @@
         "tags": [
           "06 — Transit Routes & Directions"
         ],
-        "description": "OPERATOR-only assignment of one active route to an owned jeepney or fleet group.",
+        "description": "Initial assignment only for an owned jeepney or fleet group. A different currently assigned route requires an approved route-change request.",
         "requestBody": {
           "required": true,
           "content": {
@@ -20080,6 +20123,2818 @@
             }
           },
           "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/route-change-requests": {
+      "post": {
+        "operationId": "submitRouteChangeRequest",
+        "summary": "Request a new route for an assigned vehicle or fleet group",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "The existing assignment remains in effect until an authorized administrator approves this request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "routeId"
+                ],
+                "properties": {
+                  "routeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "jeepneyId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "groupId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request"
+                  ],
+                  "properties": {
+                    "request": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "operatorId",
+                        "submittedByUserId",
+                        "submittedByName",
+                        "operatorName",
+                        "jeepneyId",
+                        "groupId",
+                        "jeepneyPlateNo",
+                        "groupName",
+                        "currentAssignmentId",
+                        "currentRouteId",
+                        "currentRouteCode",
+                        "routeId",
+                        "routeCode",
+                        "reason",
+                        "status",
+                        "reviewNotes",
+                        "reviewedByUserId",
+                        "reviewedAt",
+                        "approvedAssignmentId",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "operatorId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByUserId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByName": {
+                          "type": "string"
+                        },
+                        "operatorName": {
+                          "type": "string"
+                        },
+                        "jeepneyId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "jeepneyPlateNo": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "groupName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "currentAssignmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteCode": {
+                          "type": "string"
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "routeCode": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "APPROVED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REJECTED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "WITHDRAWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "reviewNotes": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "reviewedByUserId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "reviewedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "approvedAssignmentId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listRouteChangeRequests",
+        "summary": "List authorized route change requests",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "Admins see all requests and may filter by operator; operators see only their own active profile. Newest first and paginated.",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "PENDING"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "APPROVED"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "REJECTED"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "WITHDRAWN"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "routeId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "jeepneyId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "groupId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "operatorId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "in": "query",
+            "name": "page",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query",
+            "name": "pageSize",
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "requests",
+                    "pagination"
+                  ],
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "operatorId",
+                          "submittedByUserId",
+                          "submittedByName",
+                          "operatorName",
+                          "jeepneyId",
+                          "groupId",
+                          "jeepneyPlateNo",
+                          "groupName",
+                          "currentAssignmentId",
+                          "currentRouteId",
+                          "currentRouteCode",
+                          "routeId",
+                          "routeCode",
+                          "reason",
+                          "status",
+                          "reviewNotes",
+                          "reviewedByUserId",
+                          "reviewedAt",
+                          "approvedAssignmentId",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "operatorId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "submittedByUserId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "submittedByName": {
+                            "type": "string"
+                          },
+                          "operatorName": {
+                            "type": "string"
+                          },
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "groupId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "jeepneyPlateNo": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "groupName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "currentAssignmentId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "currentRouteId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "currentRouteCode": {
+                            "type": "string"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeCode": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "APPROVED"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "REJECTED"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "WITHDRAWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "reviewNotes": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "reviewedByUserId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "reviewedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "approvedAssignmentId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "pagination": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total",
+                        "totalPages"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "totalPages": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/route-change-requests/{requestId}": {
+      "get": {
+        "operationId": "getRouteChangeRequest",
+        "summary": "Read an authorized request",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "Read an operator-owned request or an administrator-visible request. Foreign requests are not found.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "requestId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request"
+                  ],
+                  "properties": {
+                    "request": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "operatorId",
+                        "submittedByUserId",
+                        "submittedByName",
+                        "operatorName",
+                        "jeepneyId",
+                        "groupId",
+                        "jeepneyPlateNo",
+                        "groupName",
+                        "currentAssignmentId",
+                        "currentRouteId",
+                        "currentRouteCode",
+                        "routeId",
+                        "routeCode",
+                        "reason",
+                        "status",
+                        "reviewNotes",
+                        "reviewedByUserId",
+                        "reviewedAt",
+                        "approvedAssignmentId",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "operatorId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByUserId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByName": {
+                          "type": "string"
+                        },
+                        "operatorName": {
+                          "type": "string"
+                        },
+                        "jeepneyId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "jeepneyPlateNo": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "groupName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "currentAssignmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteCode": {
+                          "type": "string"
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "routeCode": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "APPROVED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REJECTED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "WITHDRAWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "reviewNotes": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "reviewedByUserId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "reviewedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "approvedAssignmentId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/route-change-requests/{requestId}/withdraw": {
+      "post": {
+        "operationId": "withdrawRouteChangeRequest",
+        "summary": "Withdraw a pending request",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "The submitting operator can withdraw before Admin review without changing the active assignment.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "requestId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request"
+                  ],
+                  "properties": {
+                    "request": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "operatorId",
+                        "submittedByUserId",
+                        "submittedByName",
+                        "operatorName",
+                        "jeepneyId",
+                        "groupId",
+                        "jeepneyPlateNo",
+                        "groupName",
+                        "currentAssignmentId",
+                        "currentRouteId",
+                        "currentRouteCode",
+                        "routeId",
+                        "routeCode",
+                        "reason",
+                        "status",
+                        "reviewNotes",
+                        "reviewedByUserId",
+                        "reviewedAt",
+                        "approvedAssignmentId",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "operatorId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByUserId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByName": {
+                          "type": "string"
+                        },
+                        "operatorName": {
+                          "type": "string"
+                        },
+                        "jeepneyId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "jeepneyPlateNo": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "groupName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "currentAssignmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteCode": {
+                          "type": "string"
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "routeCode": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "APPROVED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REJECTED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "WITHDRAWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "reviewNotes": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "reviewedByUserId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "reviewedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "approvedAssignmentId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/route-change-requests/{requestId}/review": {
+      "patch": {
+        "operationId": "reviewRouteChangeRequest",
+        "summary": "Approve or reject a pending route change",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "Approval reverifies ownership, the effective assignment, and route eligibility and atomically applies the new permanent route.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision"
+                ],
+                "properties": {
+                  "decision": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "APPROVED"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "REJECTED"
+                        ]
+                      }
+                    ]
+                  },
+                  "reviewNotes": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "requestId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request"
+                  ],
+                  "properties": {
+                    "request": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "operatorId",
+                        "submittedByUserId",
+                        "submittedByName",
+                        "operatorName",
+                        "jeepneyId",
+                        "groupId",
+                        "jeepneyPlateNo",
+                        "groupName",
+                        "currentAssignmentId",
+                        "currentRouteId",
+                        "currentRouteCode",
+                        "routeId",
+                        "routeCode",
+                        "reason",
+                        "status",
+                        "reviewNotes",
+                        "reviewedByUserId",
+                        "reviewedAt",
+                        "approvedAssignmentId",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "operatorId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByUserId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "submittedByName": {
+                          "type": "string"
+                        },
+                        "operatorName": {
+                          "type": "string"
+                        },
+                        "jeepneyId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "jeepneyPlateNo": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "groupName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "currentAssignmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "currentRouteCode": {
+                          "type": "string"
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "routeCode": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "APPROVED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REJECTED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "WITHDRAWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "reviewNotes": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "reviewedByUserId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "reviewedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "approvedAssignmentId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
             "description": "Machine-readable API error response.",
             "content": {
               "application/json": {
