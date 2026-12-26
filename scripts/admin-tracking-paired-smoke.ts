@@ -71,6 +71,9 @@ try {
     environment: 'development', expectedDatabase, schema: 'dbo',
     confirmation: 'SEED_VALRYDE_DEVELOPMENT_FIXTURES', password,
   });
+  // A real tracker may expose its serial/Traccar unique ID without an IMEI.
+  const optionalImei = await pool.query<{ imei: string | null }>('UPDATE gps_devices SET imei=NULL WHERE id=$1 RETURNING imei', [ids.gpsDevice]);
+  assert.deepEqual(optionalImei.rows, [{ imei: null }]);
     // Exercise exact PostgreSQL sub-millisecond origin times and JS Date round-trip.
   await pool.query("UPDATE traccar_device_mappings SET mapped_at=date_trunc('milliseconds',mapped_at)+interval '456 microseconds' WHERE id=$1",[ids.deviceMapping]);
   await pool.query("UPDATE jeepneys SET tracking_context_changed_at=date_trunc('milliseconds',tracking_context_changed_at)+interval '789 microseconds' WHERE id=$1",[ids.jeepneys.activeA]);

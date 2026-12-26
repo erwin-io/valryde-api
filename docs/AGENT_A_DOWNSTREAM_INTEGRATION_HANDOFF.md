@@ -113,7 +113,7 @@ there is no active selected route direction and the vehicle is not commuter-avai
   `SCHEDULED`. `scheduledAt` is required for `SCHEDULED`; `rejectedReason` is required for rejection.
 - Verification states: `NOT_STARTED`, `PENDING`, `VERIFIED`, `FAILED`.
 - A GPS request requires an approved vehicle application.
-- Device mapping is Admin-only and uniquely binds IMEI, serial number, Traccar `uniqueId`, GPS request,
+- Device mapping is Admin-only and uniquely binds optional supplied IMEI, required serial number, Traccar `uniqueId`, GPS request,
   and jeepney. Mapping conflicts return `DEVICE_MAPPING_CONFLICT`.
 - Installation verification requires `INSTALLED`, an existing mapping, and explicit power/SIM/server/GPS
   checks. A jeepney becomes `ACTIVE` only when all checks pass.

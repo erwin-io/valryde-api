@@ -20,7 +20,7 @@ Import both JSON files into Postman, duplicate the environment for your own loca
 - `driverEmail` and `driverPassword`: temporary credentials for a new Driver test account.
 - `adminEmail` and `adminPassword`: credentials for an existing internal Admin account created by the approved bootstrap command.
 - `mailpitUrl`: defaults to the local Mailpit web/API origin. Verification tokens are read from Mailpit only at runtime and are never saved in the collection.
-- `imei`, `serialNumber`, and `traccarUniqueId`: required only for the separately operator-gated physical GPS steps.
+- `serialNumber` and `traccarUniqueId`: required for the separately operator-gated physical GPS steps. `imei` is optional; leave blank if unavailable, otherwise supply its 14–17 digits. Do not invent an IMEI.
 
 Do not commit an exported environment after adding local values. Prefer Postman Vault for durable local secrets. The checked-in environment intentionally has empty secret values.
 

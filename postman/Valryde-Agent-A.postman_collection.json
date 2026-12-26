@@ -403,7 +403,7 @@
         },
         {
           "name": "Map GPS device",
-          "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (pm.environment.get('runPhysicalGpsWorkflow') !== 'true') pm.execution.skipRequest();", "['imei', 'serialNumber', 'traccarUniqueId'].forEach((key) => { if (!pm.environment.get(key)) throw new Error(`Missing unique non-production ${key}`); });"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('GPS device mapped', () => pm.response.to.have.status(201));"] } }],
+          "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (pm.environment.get('runPhysicalGpsWorkflow') !== 'true') pm.execution.skipRequest();", "['serialNumber', 'traccarUniqueId'].forEach((key) => { if (!pm.environment.get(key)) throw new Error(`Missing unique non-production ${key}`); });"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('GPS device mapped', () => pm.response.to.have.status(201));"] } }],
           "request": {
             "method": "POST",
             "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }, { "key": "Content-Type", "value": "application/json" }],

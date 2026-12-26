@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.js';
 import type { AppConfig } from '../src/config.js';
 import type { User } from '../src/domain/identity.js';
 import { PgIdentityRepository } from '../src/repositories/pg-identity-repository.js';
+import { PgTrackingMappingRepository } from '../src/tracking/tracking-history-service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const databaseSchema = process.env.TEST_DATABASE_SCHEMA ?? 'dbo';
@@ -217,6 +218,82 @@ describeDatabase('vehicle application and GPS workflow with PostgreSQL', () => {
     ).toBe('VERIFIED');
     expect(await jeepneyStatus(jeepneyId)).toBe('ACTIVE');
   });
+
+  it('accepts omitted/null/blank IMEI without weakening mapping identity, uniqueness, RBAC or activation', async () => {
+    const adminToken = token(admin), operatorToken = token(operatorA);
+    const operatorId = (await pool.query<{id:string}>('SELECT id FROM operators WHERE owner_user_id=$1',[operatorA.id])).rows[0]!.id;
+    async function scheduledTarget(){
+      const jeepneyId=randomUUID(), applicationId=randomUUID(), requestId=randomUUID();
+      await pool.query("INSERT INTO jeepneys(id,operator_id,created_by_user_id,plate_no,color_hex,status) VALUES($1,$2,$3,$4,'#778899','APPROVED')",
+        [jeepneyId,operatorId,operatorA.id,'OPT-IMEI-'+jeepneyId]);
+      await pool.query("INSERT INTO vehicle_applications(id,jeepney_id,submitted_by_user_id,status,reviewed_by_user_id,reviewed_at) VALUES($1,$2,$3,'APPROVED',$4,now())",
+        [applicationId,jeepneyId,operatorA.id,admin.id]);
+      await pool.query("INSERT INTO gps_setup_requests(id,vehicle_application_id,jeepney_id,requested_by_user_id,status,scheduled_at) VALUES($1,$2,$3,$4,'SCHEDULED',now())",
+        [requestId,applicationId,jeepneyId,operatorA.id]);
+      return {jeepneyId,requestId};
+    }
+    function identity(){
+      const suffix=randomUUID();
+      return {serialNumber:'SERIAL-'+suffix,traccarUniqueId:'TRACKER-'+suffix};
+    }
+    function map(requestId:string,payload:Record<string,unknown>,accessToken=adminToken){
+      return app.inject({method:'POST',url:'/api/admin/gps-setup-requests/'+requestId+'/device-mapping',headers:auth(accessToken),payload});
+    }
+    type MappingResult={mapping:{id:string;gpsDeviceId:string;jeepneyId:string;imei:string|null;serialNumber:string;traccarUniqueId:string}};
+    const omitted=await scheduledTarget();
+    const deviceId='SHARED-DEVICE-ID-'+randomUUID();
+    const omittedIdentity={serialNumber:deviceId,traccarUniqueId:deviceId};
+    expect((await map(omitted.requestId,omittedIdentity,operatorToken)).statusCode).toBe(403);
+    for(const imei of ['12345','123456789012345678','INVALID12345678',' 12345678901234 ','12345678901234\n']){
+      expect((await map(omitted.requestId,{...omittedIdentity,imei})).statusCode).toBe(400);
+    }
+    for(const imei of [0,false,123456789012345,[],{},[null]]){
+      expect((await map(omitted.requestId,{...omittedIdentity,imei})).statusCode).toBe(400);
+    }
+    for(const payload of [{traccarUniqueId:omittedIdentity.traccarUniqueId},
+      {serialNumber:omittedIdentity.serialNumber},
+      {...omittedIdentity,serialNumber:'   '},
+      {...omittedIdentity,traccarUniqueId:'  '}]){
+      expect((await map(omitted.requestId,payload)).statusCode).toBe(400);
+    }
+    const created=await map(omitted.requestId,omittedIdentity);
+    expect(created.statusCode,created.body).toBe(201);
+    const mapped=created.json<MappingResult>().mapping;
+    expect(mapped).toMatchObject({imei:null,...omittedIdentity,jeepneyId:omitted.jeepneyId});
+    expect((await pool.query<{imei:string|null}>('SELECT imei FROM gps_devices WHERE id=$1',[mapped.gpsDeviceId])).rows).toEqual([{imei:null}]);
+    const read=await app.inject({method:'GET',url:'/api/admin/gps-setup-requests/'+omitted.requestId+'/device-mapping',headers:auth(adminToken)});
+    expect(read.statusCode).toBe(200);
+    expect(read.json<MappingResult>().mapping).toEqual(mapped);
+
+    for(const imei of [null,'','  ']){
+      const t=await scheduledTarget();
+      const result=await map(t.requestId,{...identity(),imei});
+      expect(result.statusCode,result.body).toBe(201);
+      expect(result.json<MappingResult>().mapping.imei).toBeNull();
+    }
+    const present=await scheduledTarget();
+    const presentImei='86'+randomUUID().replaceAll(/[^0-9]/g,'7').slice(0,13);
+    const presentIdentity=identity();
+    const presentMapping=await map(present.requestId,{...presentIdentity,imei:presentImei});
+    expect(presentMapping.statusCode,presentMapping.body).toBe(201);
+    expect(presentMapping.json<MappingResult>().mapping.imei).toBe(presentImei);
+    const duplicate=await scheduledTarget();
+    for(const input of [{...identity(),imei:presentImei},{...identity(),serialNumber:omittedIdentity.serialNumber},
+      {...identity(),traccarUniqueId:omittedIdentity.traccarUniqueId}]){
+      const conflict=await map(duplicate.requestId,input);
+      expect(conflict.statusCode,conflict.body).toBe(409);
+      expect(conflict.json<{error:{code:string}}>().error.code).toBe('DEVICE_MAPPING_CONFLICT');
+      if(input.serialNumber!==omittedIdentity.serialNumber){
+        expect((await pool.query('SELECT id FROM gps_devices WHERE serial_number=$1',[input.serialNumber])).rowCount).toBe(0);
+      }
+    }
+    expect((await map(duplicate.requestId,identity())).statusCode).toBe(201);
+    expect((await transition(omitted.requestId,adminToken,{status:'INSTALLED'})).statusCode).toBe(200);
+    expect((await verify(omitted.requestId,adminToken,true)).statusCode).toBe(200);
+    expect(await jeepneyStatus(omitted.jeepneyId)).toBe('ACTIVE');
+    expect(await new PgTrackingMappingRepository(pool).uniqueIdForJeepney(omitted.jeepneyId)).toBe(omittedIdentity.traccarUniqueId);
+    // Existing tracking eligibility and mapping identity do not depend on IMEI.
+  },15000);
 
   async function createUser(
     role: 'COMMUTER' | 'OPERATOR',

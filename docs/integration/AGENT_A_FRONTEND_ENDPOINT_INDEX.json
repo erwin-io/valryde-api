@@ -1468,7 +1468,7 @@
         "requestId: string (uuid)"
       ],
       "query": [],
-      "body": "imei: string; serialNumber: string (len 1–128); traccarUniqueId: string (len 1–128)",
+      "body": "imei?: string (14–17 digits when present) | null; omit or blank means null; serialNumber: nonblank string (len 1–128); traccarUniqueId: nonblank string (len 1–128)",
       "success": [
         "201 {mapping}"
       ],

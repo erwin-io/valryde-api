@@ -37,7 +37,7 @@ export interface DeviceMapping {
   gpsSetupRequestId: string;
   gpsDeviceId: string;
   jeepneyId: string;
-  imei: string;
+  imei: string | null;
   serialNumber: string;
   traccarUniqueId: string;
   mappedAt: Date;

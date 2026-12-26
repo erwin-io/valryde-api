@@ -240,8 +240,17 @@ export class VehicleWorkflowService {
   async mapDevice(
     actor: User,
     requestId: string,
-    input: { imei: string; serialNumber: string; traccarUniqueId: string },
+    input: { imei?: string | null; serialNumber: string; traccarUniqueId: string },
   ): Promise<DeviceMapping> {
+    const imei = input.imei?.trim() ? input.imei : null;
+    const serialNumber = input.serialNumber.trim();
+    const traccarUniqueId = input.traccarUniqueId.trim();
+    if (imei !== null && (!/^[0-9]{14,17}$/.test(imei) || imei !== imei.trim())) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'IMEI must contain 14–17 digits when supplied');
+    }
+    if (!serialNumber || !traccarUniqueId) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Serial number and Traccar unique ID are required');
+    }
     try {
       return await runContextMutation(this.pool, {
         affected: jeepneyOf('gps_setup_requests', requestId),
@@ -258,7 +267,7 @@ export class VehicleWorkflowService {
           const device = await client.query<{ id: string }>(
             `INSERT INTO gps_devices(imei, serial_number) VALUES ($1, $2)
              RETURNING id`,
-            [input.imei, input.serialNumber.trim()],
+            [imei, serialNumber],
           );
           const deviceId = requireRow(device.rows[0]).id;
           const mapping = await client.query<MappingRow>(
@@ -271,10 +280,10 @@ export class VehicleWorkflowService {
               requestId,
               deviceId,
               request.jeepney_id,
-              input.traccarUniqueId.trim(),
+              traccarUniqueId,
               actor.id,
-              input.imei,
-              input.serialNumber.trim(),
+              imei,
+              serialNumber,
             ],
           );
           const mapped = mapMapping(requireRow(mapping.rows[0]));
@@ -466,7 +475,6 @@ function mapMapping(row: MappingRow): DeviceMapping {
     row.gps_setup_request_id === null ||
     row.gps_device_id === null ||
     row.jeepney_id === null ||
-    row.imei === null ||
     row.serial_number === null ||
     row.traccar_unique_id === null ||
     row.mapped_at === null

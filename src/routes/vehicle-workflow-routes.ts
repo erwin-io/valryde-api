@@ -73,7 +73,7 @@ const MappingSchema = Type.Object({
   gpsSetupRequestId: Uuid,
   gpsDeviceId: Uuid,
   jeepneyId: Uuid,
-  imei: Type.String(),
+  imei: NullableString,
   serialNumber: Type.String(),
   traccarUniqueId: Type.String(),
   mappedAt: DateTime,
@@ -292,20 +292,31 @@ export const vehicleWorkflowRoutes: FastifyPluginAsync<VehicleWorkflowRoutesOpti
     '/admin/gps-setup-requests/:requestId/device-mapping',
     {
       preHandler: fastify.requireRoles('ADMIN'),
+      preValidation: async (request) => {
+        const raw: unknown = request.body;
+        if (raw !== null && typeof raw === 'object' && 'imei' in raw &&
+            raw.imei !== null && raw.imei !== undefined && typeof raw.imei !== 'string') {
+          throw new ApiError(400, 'VALIDATION_ERROR', 'IMEI must be a string or null');
+        }
+      },
       schema: {
         tags: [OpenApiTags.gps],
         operationId: 'mapGpsDevice',
         summary: 'Map a GPS device to a jeepney',
-        description: 'ADMIN-only mapping of unique IMEI, serial, and non-secret Traccar device identity.',
+        description: 'ADMIN-only mapping of required unique serial and non-secret Traccar device identity; IMEI is optional and unique when supplied.',
         security: [{ bearerAuth: [] }],
         params: Type.Object({ requestId: Uuid }),
         body: Type.Object(
           {
-            imei: Type.String({ pattern: '^[0-9]{14,17}$', examples: ['860000000000001'] }),
-            serialNumber: Type.String({ minLength: 1, maxLength: 128, examples: ['VAL-TEST-0001'] }),
+            imei: Type.Optional(Type.Union([
+              Type.String({ pattern: '^(?:[0-9]{14,17}|\\s*)$', examples: ['860000000000001', ''] }),
+              Type.Null(),
+            ], { description: 'Optional 14–17 digit IMEI; omit, send null, or leave blank if unavailable.' })),
+            serialNumber: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S', examples: ['VAL-TEST-0001'] }),
             traccarUniqueId: Type.String({
               minLength: 1,
               maxLength: 128,
+              pattern: '\\S',
               examples: ['valryde-test-device-0001'],
             }),
           },
