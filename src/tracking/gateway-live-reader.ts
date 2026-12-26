@@ -27,6 +27,7 @@ function recordOf(value: unknown): PrivateLiveRecord {
     typeof row.writerFence !== 'string' || !decimal.test(row.writerFence) ||
     typeof row.contextVersion !== 'string' || !decimal.test(row.contextVersion) ||
     typeof row.revision !== 'string' || !decimal.test(row.revision) ||
+    (row.routeId !== undefined && row.routeId !== null && (typeof row.routeId !== 'string' || !uuid.test(row.routeId))) ||
     (row.directionId !== null && (typeof row.directionId !== 'string' || !uuid.test(row.directionId))) ||
     !['ON_ROUTE', 'OFF_ROUTE', 'UNKNOWN'].includes(row.routeCompliance ?? '') ||
     row.trackerStatus !== 'ONLINE' || typeof row.commuterEligible !== 'boolean' ||
@@ -36,7 +37,7 @@ function recordOf(value: unknown): PrivateLiveRecord {
     !Number.isFinite(p.heading) || typeof p.fixTime !== 'string' || !Number.isFinite(Date.parse(p.fixTime))) {
     throw new Error('Invalid live record');
   }
-  return row as PrivateLiveRecord;
+  return { ...row, routeId: row.routeId ?? null } as PrivateLiveRecord;
 }
 /** Only call after business SQL determines entitled IDs. No Redis credentials are used here. */
 export function createGatewayLiveReader(config: TrackingGatewayReadConfig, request = fetch): ReadPrivateLive {

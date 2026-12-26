@@ -422,10 +422,11 @@ async function assertNoExternalBusinessRelationships(
        SELECT 1 FROM vehicle_route_assignments
        WHERE (
          id = ANY($9::uuid[]) OR jeepney_id = ANY($3::uuid[]) OR group_id = ANY($6::uuid[])
-         OR route_direction_id = ANY($1::uuid[]) OR assigned_by_user_id = ANY($5::uuid[])
+         OR route_id = ANY($2::uuid[]) OR route_direction_id = ANY($1::uuid[]) OR assigned_by_user_id = ANY($5::uuid[])
        )
          AND NOT (
-           id = ANY($9::uuid[]) AND route_direction_id = ANY($1::uuid[])
+           id = ANY($9::uuid[]) AND route_id = ANY($2::uuid[])
+           AND (route_direction_id IS NULL OR route_direction_id = ANY($1::uuid[]))
            AND assigned_by_user_id = ANY($5::uuid[])
            AND (
              (jeepney_id = ANY($3::uuid[]) AND group_id IS NULL)
@@ -662,7 +663,7 @@ async function insertFixtures(
   );
   await client.query(
     `INSERT INTO vehicle_route_assignments(
-       id, jeepney_id, group_id, route_direction_id, assigned_by_user_id
+       id, jeepney_id, group_id, route_id, assigned_by_user_id
      ) VALUES
        ($1, $5, NULL, $9, $12),
        ($2, NULL, $6, $10, $12),
@@ -677,9 +678,9 @@ async function insertFixtures(
       manifest.groups.primaryA,
       manifest.groups.conflictingA,
       manifest.groups.operatorB,
-      manifest.directions.routeAOutbound,
-      manifest.directions.routeAInbound,
-      manifest.directions.routeBOutbound,
+      manifest.routes.routeA,
+      manifest.routes.routeA,
+      manifest.routes.routeB,
       manifest.accounts.operatorA.id,
       manifest.accounts.operatorB.id,
     ],

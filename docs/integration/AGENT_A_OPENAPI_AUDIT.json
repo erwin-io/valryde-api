@@ -13049,11 +13049,11 @@
     "/route-assignments": {
       "post": {
         "operationId": "assignTransitRoute",
-        "summary": "Assign an active route direction",
+        "summary": "Assign an active route",
         "tags": [
           "06 — Transit Routes & Directions"
         ],
-        "description": "OPERATOR-only assignment of one active route direction to an owned jeepney or fleet group.",
+        "description": "OPERATOR-only assignment of one active route to an owned jeepney or fleet group.",
         "requestBody": {
           "required": true,
           "content": {
@@ -13061,10 +13061,10 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "routeDirectionId"
+                  "routeId"
                 ],
                 "properties": {
-                  "routeDirectionId": {
+                  "routeId": {
                     "type": "string",
                     "format": "uuid"
                   },
@@ -13104,6 +13104,7 @@
                         "id",
                         "jeepneyId",
                         "groupId",
+                        "routeId",
                         "routeDirectionId",
                         "assignedByUserId",
                         "activeFrom",
@@ -13124,9 +13125,14 @@
                           "format": "uuid",
                           "nullable": true
                         },
-                        "routeDirectionId": {
+                        "routeId": {
                           "type": "string",
                           "format": "uuid"
+                        },
+                        "routeDirectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
                         },
                         "assignedByUserId": {
                           "type": "string",
@@ -13319,6 +13325,92 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -13336,7 +13428,7 @@
               "format": "uuid"
             },
             "in": "query",
-            "name": "routeDirectionId",
+            "name": "routeId",
             "required": false
           },
           {
@@ -13413,6 +13505,7 @@
                           "id",
                           "jeepneyId",
                           "groupId",
+                          "routeId",
                           "routeDirectionId",
                           "assignedByUserId",
                           "activeFrom",
@@ -13433,9 +13526,14 @@
                             "format": "uuid",
                             "nullable": true
                           },
-                          "routeDirectionId": {
+                          "routeId": {
                             "type": "string",
                             "format": "uuid"
+                          },
+                          "routeDirectionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
                           },
                           "assignedByUserId": {
                             "type": "string",
@@ -13574,353 +13672,14 @@
         }
       }
     },
-    "/admin/route-directions/{directionId}/assignment-impact": {
-      "get": {
-        "operationId": "getRouteDirectionAssignmentImpact",
-        "summary": "Preview active vehicles affected by a route-direction change",
-        "tags": [
-          "06 — Transit Routes & Directions"
-        ],
-        "description": "ADMIN-only bounded preview. Effective vehicles use direct-over-group precedence; ambiguous inherited group assignments return ROUTE_ASSIGNMENT_CONFLICT.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            },
-            "in": "query",
-            "name": "page",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            },
-            "in": "query",
-            "name": "pageSize",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "in": "path",
-            "name": "directionId",
-            "required": true
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "impact",
-                    "pagination"
-                  ],
-                  "properties": {
-                    "impact": {
-                      "type": "object",
-                      "required": [
-                        "routeDirectionId",
-                        "activeDirectAssignmentCount",
-                        "activeGroupAssignmentCount",
-                        "affectedJeepneyCount",
-                        "affectedJeepneys"
-                      ],
-                      "properties": {
-                        "routeDirectionId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "activeDirectAssignmentCount": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "activeGroupAssignmentCount": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "affectedJeepneyCount": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "affectedJeepneys": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": [
-                              "jeepneyId",
-                              "plateNo",
-                              "source",
-                              "assignmentId",
-                              "groupId"
-                            ],
-                            "properties": {
-                              "jeepneyId": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "plateNo": {
-                                "type": "string"
-                              },
-                              "source": {
-                                "anyOf": [
-                                  {
-                                    "type": "string",
-                                    "enum": [
-                                      "DIRECT"
-                                    ]
-                                  },
-                                  {
-                                    "type": "string",
-                                    "enum": [
-                                      "GROUP"
-                                    ]
-                                  }
-                                ]
-                              },
-                              "assignmentId": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "groupId": {
-                                "type": "string",
-                                "format": "uuid",
-                                "nullable": true
-                              }
-                            }
-                          }
-                        }
-                      }
-                    },
-                    "pagination": {
-                      "type": "object",
-                      "required": [
-                        "page",
-                        "pageSize",
-                        "total",
-                        "totalPages"
-                      ],
-                      "properties": {
-                        "page": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "pageSize": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "total": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "totalPages": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Machine-readable API error response.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "required": [
-                        "code",
-                        "message",
-                        "requestId"
-                      ],
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "requestId": {
-                          "type": "string"
-                        },
-                        "details": {}
-                      }
-                    }
-                  },
-                  "description": "Machine-readable API error response."
-                },
-                "example": {
-                  "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Request validation failed",
-                    "requestId": "req-1"
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Machine-readable API error response.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "required": [
-                        "code",
-                        "message",
-                        "requestId"
-                      ],
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "requestId": {
-                          "type": "string"
-                        },
-                        "details": {}
-                      }
-                    }
-                  },
-                  "description": "Machine-readable API error response."
-                },
-                "example": {
-                  "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Request validation failed",
-                    "requestId": "req-1"
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Machine-readable API error response.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "required": [
-                        "code",
-                        "message",
-                        "requestId"
-                      ],
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "requestId": {
-                          "type": "string"
-                        },
-                        "details": {}
-                      }
-                    }
-                  },
-                  "description": "Machine-readable API error response."
-                },
-                "example": {
-                  "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Request validation failed",
-                    "requestId": "req-1"
-                  }
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Machine-readable API error response.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "required": [
-                        "code",
-                        "message",
-                        "requestId"
-                      ],
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "requestId": {
-                          "type": "string"
-                        },
-                        "details": {}
-                      }
-                    }
-                  },
-                  "description": "Machine-readable API error response."
-                },
-                "example": {
-                  "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Request validation failed",
-                    "requestId": "req-1"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/jeepneys/{jeepneyId}/effective-route": {
       "get": {
         "operationId": "getJeepneyEffectiveRoute",
-        "summary": "Resolve a jeepney effective route direction",
+        "summary": "Resolve a jeepney effective route",
         "tags": [
           "06 — Transit Routes & Directions"
         ],
-        "description": "Returns the single server-authoritative route direction for a permitted jeepney. An active direct jeepney assignment takes precedence; otherwise exactly one active fleet-group assignment is used. Multiple inherited group assignments produce ROUTE_ASSIGNMENT_CONFLICT.",
+        "description": "Returns the server-authoritative route identity and current active directions; observed direction is nullable. An active direct jeepney assignment takes precedence; otherwise exactly one active fleet-group assignment is used. Multiple inherited group assignments produce ROUTE_ASSIGNMENT_CONFLICT.",
         "parameters": [
           {
             "schema": {
@@ -13945,16 +13704,19 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "effectiveRouteDirection"
+                    "effectiveRoute"
                   ],
                   "properties": {
-                    "effectiveRouteDirection": {
+                    "effectiveRoute": {
                       "type": "object",
                       "required": [
                         "source",
                         "assignmentId",
                         "groupId",
                         "activeFrom",
+                        "routeId",
+                        "route",
+                        "directions",
                         "direction"
                       ],
                       "properties": {
@@ -13986,6 +13748,200 @@
                         "activeFrom": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "route": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "routeCode",
+                            "publicName",
+                            "description",
+                            "routeColorHex",
+                            "status",
+                            "createdAt",
+                            "updatedAt"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "routeCode": {
+                              "type": "string"
+                            },
+                            "publicName": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string",
+                              "nullable": true
+                            },
+                            "routeColorHex": {
+                              "type": "string",
+                              "pattern": "^#[0-9A-Fa-f]{6}$",
+                              "example": "#43A047"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "DRAFT"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "ACTIVE"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "INACTIVE"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "ARCHIVED"
+                                  ]
+                                }
+                              ]
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "updatedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        "directions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "routeId",
+                              "directionLabel",
+                              "originName",
+                              "destinationName",
+                              "geometry",
+                              "corridorM",
+                              "status",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "routeId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "directionLabel": {
+                                "type": "string"
+                              },
+                              "originName": {
+                                "type": "string"
+                              },
+                              "destinationName": {
+                                "type": "string"
+                              },
+                              "geometry": {
+                                "type": "object",
+                                "required": [
+                                  "type",
+                                  "coordinates"
+                                ],
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "LineString"
+                                    ]
+                                  },
+                                  "coordinates": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "array",
+                                      "additionalItems": false,
+                                      "items": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "number"
+                                        }
+                                      ],
+                                      "minItems": 2
+                                    },
+                                    "minItems": 2,
+                                    "maxItems": 10000,
+                                    "example": [
+                                      [
+                                        123.86,
+                                        10.26
+                                      ],
+                                      [
+                                        123.9,
+                                        10.3
+                                      ]
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "corridorM": {
+                                "type": "integer"
+                              },
+                              "status": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "DRAFT"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACTIVE"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "INACTIVE"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "ARCHIVED"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "updatedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
                         },
                         "direction": {
                           "type": "object",
@@ -14102,7 +14058,8 @@
                               "type": "string",
                               "format": "date-time"
                             }
-                          }
+                          },
+                          "nullable": true
                         }
                       },
                       "nullable": true
@@ -17061,6 +17018,2933 @@
                     "code": "VALIDATION_ERROR",
                     "message": "Request validation failed",
                     "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/tracking/vehicles": {
+      "get": {
+        "operationId": "listAdminTrackingVehicles",
+        "summary": "Authorized fleet tracking snapshot",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Returns a bounded, complete Admin-only snapshot of registered vehicles and current availability.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "operatorId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "routeId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "directionId",
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "snapshotAt",
+                    "complete",
+                    "summary",
+                    "vehicles"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "complete": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "summary": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "online",
+                        "offline",
+                        "unknown",
+                        "current",
+                        "offRoute"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "online": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offline": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "current": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offRoute": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "jeepneyId",
+                          "plateNo",
+                          "physicalColorHex",
+                          "operatorId",
+                          "routeId",
+                          "directionId",
+                          "stateRevision",
+                          "trackerStatus",
+                          "motionStatus",
+                          "locationStatus",
+                          "routeCompliance",
+                          "deviationDistanceM",
+                          "availableUntil",
+                          "position"
+                        ],
+                        "properties": {
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "plateNo": {
+                            "type": "string"
+                          },
+                          "physicalColorHex": {
+                            "type": "string",
+                            "pattern": "^#[0-9A-Fa-f]{6}$"
+                          },
+                          "operatorId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "stateRevision": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$",
+                            "nullable": true
+                          },
+                          "trackerStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ONLINE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFFLINE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "motionStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "MOVING"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "STOPPED"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "locationStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "CURRENT"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "LAST_KNOWN"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "NONE"
+                                ]
+                              }
+                            ]
+                          },
+                          "routeCompliance": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ON_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFF_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "deviationDistanceM": {
+                            "type": "number",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "availableUntil": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "position": {
+                            "type": "object",
+                            "required": [
+                              "latitude",
+                              "longitude",
+                              "speedKph",
+                              "heading",
+                              "fixTime"
+                            ],
+                            "properties": {
+                              "latitude": {
+                                "type": "number",
+                                "minimum": -90,
+                                "maximum": 90
+                              },
+                              "longitude": {
+                                "type": "number",
+                                "minimum": -180,
+                                "maximum": 180
+                              },
+                              "speedKph": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 300
+                              },
+                              "heading": {
+                                "type": "number",
+                                "minimum": 0,
+                                "exclusiveMaximum": 360
+                              },
+                              "fixTime": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "nullable": true
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/tracking/vehicles/{jeepneyId}": {
+      "get": {
+        "operationId": "getAdminTrackingVehicle",
+        "summary": "Authorized tracking snapshot for one jeepney",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Returns the current or explicitly last-known position for one registered jeepney.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "jeepneyId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "snapshotAt",
+                    "vehicle"
+                  ],
+                  "properties": {
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "vehicle": {
+                      "type": "object",
+                      "required": [
+                        "jeepneyId",
+                        "plateNo",
+                        "physicalColorHex",
+                        "operatorId",
+                        "routeId",
+                        "directionId",
+                        "stateRevision",
+                        "trackerStatus",
+                        "motionStatus",
+                        "locationStatus",
+                        "routeCompliance",
+                        "deviationDistanceM",
+                        "availableUntil",
+                        "position"
+                      ],
+                      "properties": {
+                        "jeepneyId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "plateNo": {
+                          "type": "string"
+                        },
+                        "physicalColorHex": {
+                          "type": "string",
+                          "pattern": "^#[0-9A-Fa-f]{6}$"
+                        },
+                        "operatorId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "directionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
+                        },
+                        "stateRevision": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]*$",
+                          "nullable": true
+                        },
+                        "trackerStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "ONLINE"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "OFFLINE"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "UNKNOWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "motionStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "MOVING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "STOPPED"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "UNKNOWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "locationStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "CURRENT"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "LAST_KNOWN"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "NONE"
+                              ]
+                            }
+                          ]
+                        },
+                        "routeCompliance": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "ON_ROUTE"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "OFF_ROUTE"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "UNKNOWN"
+                              ]
+                            }
+                          ]
+                        },
+                        "deviationDistanceM": {
+                          "type": "number",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "availableUntil": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "position": {
+                          "type": "object",
+                          "required": [
+                            "latitude",
+                            "longitude",
+                            "speedKph",
+                            "heading",
+                            "fixTime"
+                          ],
+                          "properties": {
+                            "latitude": {
+                              "type": "number",
+                              "minimum": -90,
+                              "maximum": 90
+                            },
+                            "longitude": {
+                              "type": "number",
+                              "minimum": -180,
+                              "maximum": 180
+                            },
+                            "speedKph": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 300
+                            },
+                            "heading": {
+                              "type": "number",
+                              "minimum": 0,
+                              "exclusiveMaximum": 360
+                            },
+                            "fixTime": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "nullable": true
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/tracking/compliance-events": {
+      "get": {
+        "operationId": "listAdminComplianceEvents",
+        "summary": "Authorized deviation and re-entry history",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Returns a bounded date range of normalized deviation and re-entry events.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "operatorId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "routeId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "directionId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "jeepneyId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "from",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "in": "query",
+            "name": "to",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "in": "query",
+            "name": "offset",
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "events",
+                    "nextOffset"
+                  ],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "jeepneyId",
+                          "routeId",
+                          "directionId",
+                          "type",
+                          "stateRevision",
+                          "fixTime",
+                          "distanceM",
+                          "corridorM"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "type": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ROUTE_DEVIATION"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ROUTE_REENTRY"
+                                ]
+                              }
+                            ]
+                          },
+                          "stateRevision": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "fixTime": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "distanceM": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "corridorM": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 5000
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextOffset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "nullable": true
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/operator/vehicles": {
+      "get": {
+        "operationId": "getOperatorFleetTrackingSnapshot",
+        "summary": "Tracking and assignment snapshot for the signed-in operator’s fleet",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Includes only this operator’s registered fleet, current owned group membership and effective assignment, with nullable tracking and no provider or account identifiers.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "complete",
+                    "snapshotAt",
+                    "vehicles"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "complete": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "jeepneyId",
+                          "routeId",
+                          "directionId",
+                          "routeCompliance",
+                          "availableUntil",
+                          "position",
+                          "plateNo",
+                          "colorHex",
+                          "assignedRouteId",
+                          "groupIds",
+                          "trackerStatus",
+                          "motionStatus",
+                          "locationStatus"
+                        ],
+                        "properties": {
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "routeCompliance": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ON_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFF_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "availableUntil": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "position": {
+                            "type": "object",
+                            "required": [
+                              "latitude",
+                              "longitude",
+                              "heading",
+                              "speedKph",
+                              "fixTime"
+                            ],
+                            "properties": {
+                              "latitude": {
+                                "type": "number"
+                              },
+                              "longitude": {
+                                "type": "number"
+                              },
+                              "heading": {
+                                "type": "number"
+                              },
+                              "speedKph": {
+                                "type": "number"
+                              },
+                              "fixTime": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "nullable": true
+                          },
+                          "plateNo": {
+                            "type": "string"
+                          },
+                          "colorHex": {
+                            "type": "string"
+                          },
+                          "assignedRouteId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "groupIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          },
+                          "trackerStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ONLINE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFFLINE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "motionStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "MOVING"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "STOPPED"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "locationStatus": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "CURRENT"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "LAST_KNOWN"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "NONE"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/route-directions/{directionId}/vehicles": {
+      "get": {
+        "operationId": "getCommuterDirectionSnapshot",
+        "summary": "Current public-service vehicle positions for one active direction",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Commuter-only fresh on-corridor positions and registered public plate/color for the selected active transit direction. No position history or private identity is returned.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "directionId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "scope",
+                    "snapshotAt",
+                    "availability",
+                    "vehicles"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "scope": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "route-direction"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "fleet-group"
+                              ]
+                            }
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "availability": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "AVAILABLE"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "UNAVAILABLE"
+                          ]
+                        }
+                      ]
+                    },
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "jeepneyId",
+                          "routeId",
+                          "directionId",
+                          "routeCompliance",
+                          "availableUntil",
+                          "position"
+                        ],
+                        "properties": {
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "routeCompliance": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ON_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFF_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "availableUntil": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "position": {
+                            "type": "object",
+                            "required": [
+                              "latitude",
+                              "longitude",
+                              "heading",
+                              "fixTime"
+                            ],
+                            "properties": {
+                              "latitude": {
+                                "type": "number"
+                              },
+                              "longitude": {
+                                "type": "number"
+                              },
+                              "heading": {
+                                "type": "number"
+                              },
+                              "fixTime": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "plateNo": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          "colorHex": {
+                            "type": "string",
+                            "pattern": "^#[0-9A-Fa-f]{6}$"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/me/vehicle": {
+      "get": {
+        "operationId": "getDriverOwnTrackingSnapshot",
+        "summary": "Current position of the driver’s own assigned vehicle",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Uses only the signed-in active driver’s assignment, independent of fleet group membership. No caller-provided vehicle or operator ID is accepted.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "scope",
+                    "snapshotAt",
+                    "availability",
+                    "vehicles"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "scope": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "driver-self"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "availability": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "AVAILABLE"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "UNAVAILABLE"
+                          ]
+                        }
+                      ]
+                    },
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "jeepneyId",
+                          "routeId",
+                          "directionId",
+                          "routeCompliance",
+                          "availableUntil",
+                          "position"
+                        ],
+                        "properties": {
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "routeCompliance": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ON_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFF_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "availableUntil": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "position": {
+                            "type": "object",
+                            "required": [
+                              "latitude",
+                              "longitude",
+                              "heading",
+                              "fixTime"
+                            ],
+                            "properties": {
+                              "latitude": {
+                                "type": "number"
+                              },
+                              "longitude": {
+                                "type": "number"
+                              },
+                              "heading": {
+                                "type": "number"
+                              },
+                              "fixTime": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking/groups/{groupId}/vehicles": {
+      "get": {
+        "operationId": "getFleetGroupTrackingSnapshot",
+        "summary": "Current positions for an owned fleet group or explicit driver membership",
+        "tags": [
+          "09 — Live Tracking & Availability"
+        ],
+        "description": "Requires current active ownership or driver membership in the selected group. Foreign groups and missing groups both return 404.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "groupId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schemaVersion",
+                    "scope",
+                    "snapshotAt",
+                    "availability",
+                    "vehicles"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "number",
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "scope": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "id"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "route-direction"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "fleet-group"
+                              ]
+                            }
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "snapshotAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "availability": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "AVAILABLE"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "UNAVAILABLE"
+                          ]
+                        }
+                      ]
+                    },
+                    "vehicles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "jeepneyId",
+                          "routeId",
+                          "directionId",
+                          "routeCompliance",
+                          "availableUntil",
+                          "position"
+                        ],
+                        "properties": {
+                          "jeepneyId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "routeId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "directionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
+                          "routeCompliance": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "ON_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "OFF_ROUTE"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN"
+                                ]
+                              }
+                            ]
+                          },
+                          "availableUntil": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "position": {
+                            "type": "object",
+                            "required": [
+                              "latitude",
+                              "longitude",
+                              "heading",
+                              "fixTime"
+                            ],
+                            "properties": {
+                              "latitude": {
+                                "type": "number"
+                              },
+                              "longitude": {
+                                "type": "number"
+                              },
+                              "heading": {
+                                "type": "number"
+                              },
+                              "fixTime": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Machine-readable API error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      }
+                    }
+                  },
+                  "description": "Machine-readable API error response."
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "requestId": "req-1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transit-routes/{routeId}/assignment-impact": {
+      "get": {
+        "operationId": "getRouteAssignmentImpact",
+        "summary": "Preview active vehicles affected by a route change",
+        "tags": [
+          "06 — Transit Routes & Directions"
+        ],
+        "description": "ADMIN-only bounded preview. Effective vehicles use direct-over-group precedence; ambiguous inherited group assignments return ROUTE_ASSIGNMENT_CONFLICT.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "in": "query",
+            "name": "page",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "in": "query",
+            "name": "pageSize",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "routeId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "impact",
+                    "pagination"
+                  ],
+                  "properties": {
+                    "impact": {
+                      "type": "object",
+                      "required": [
+                        "routeId",
+                        "activeDirectAssignmentCount",
+                        "activeGroupAssignmentCount",
+                        "affectedJeepneyCount",
+                        "affectedJeepneys"
+                      ],
+                      "properties": {
+                        "routeId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "activeDirectAssignmentCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "activeGroupAssignmentCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "affectedJeepneyCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "affectedJeepneys": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "jeepneyId",
+                              "plateNo",
+                              "source",
+                              "assignmentId",
+                              "groupId"
+                            ],
+                            "properties": {
+                              "jeepneyId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "plateNo": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "DIRECT"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "GROUP"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "assignmentId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "groupId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "nullable": true
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "pagination": {
+                      "type": "object",
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total",
+                        "totalPages"
+                      ],
+                      "properties": {
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "totalPages": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
                   }
                 }
               }

@@ -53,7 +53,7 @@ The Agent A local backend now covers the foundation and API contracts for MVP ch
 - audit records for security-sensitive account mutations
 - operator-scoped jeepneys, fleet groups, group membership, and transactional driver assignments
 - Admin-owned transit routes and directions using validated GeoJSON `LineString` geometry in SRID 4326
-- public active-route reads and operator-scoped jeepney/group route-direction assignments
+- public active-route reads and operator-scoped jeepney/group route assignments
 - individual vehicle applications and Admin approval/rejection
 - GPS request approval, scheduling, installation, unique IMEI/serial/Traccar mapping, and verification
 - a hard activation gate: a jeepney becomes `ACTIVE` only after mapping plus power, SIM, server, and GPS-fix checks all pass

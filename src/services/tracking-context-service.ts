@@ -1,5 +1,5 @@
 import type { QueryExecutor } from '../db/tracking-context.js';
-import type { EffectiveRouteDirection, RecordStatus } from '../domain/transit.js';
+import type { EffectiveRoute, RecordStatus } from '../domain/transit.js';
 import { ApiError } from '../lib/api-error.js';
 import type { TransitService } from './transit-service.js';
 
@@ -29,7 +29,7 @@ export interface TrackingBusinessContext {
   contextVersion: string;
   contextChangedAt: Date | null;
   mapping: TrackingMappingGeneration | null;
-  effectiveRouteDirection: EffectiveRouteDirection | null;
+  effectiveRoute: EffectiveRoute | null;
   telemetryEligible: boolean;
   telemetryIneligibilityReason: TelemetryIneligibilityReason | null;
   routeUsability: RouteUsability;
@@ -89,7 +89,7 @@ export class TrackingContextService {
         contextVersion: '0',
         contextChangedAt: null,
         mapping: null,
-        effectiveRouteDirection: null,
+        effectiveRoute: null,
         telemetryEligible: false,
         telemetryIneligibilityReason: 'JEEPNEY_NOT_FOUND',
         routeUsability: 'UNASSIGNED',
@@ -104,7 +104,7 @@ export class TrackingContextService {
       contextVersion: row.context_version,
       contextChangedAt: row.context_changed_at,
       mapping: mappingGeneration(row),
-      effectiveRouteDirection: route.effective,
+      effectiveRoute: route.effective,
       telemetryEligible: reason === null,
       telemetryIneligibilityReason: reason,
       routeUsability: route.usability,
@@ -115,10 +115,10 @@ export class TrackingContextService {
   private async routeContext(
     jeepneyId: string,
     executor: QueryExecutor,
-  ): Promise<{ effective: EffectiveRouteDirection | null; usability: RouteUsability }> {
-    let effective: EffectiveRouteDirection | null;
+  ): Promise<{ effective: EffectiveRoute | null; usability: RouteUsability }> {
+    let effective: EffectiveRoute | null;
     try {
-      effective = await this.transitService.resolveEffectiveRouteDirection(jeepneyId, executor);
+      effective = await this.transitService.resolveEffectiveRoute(jeepneyId, executor);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'ROUTE_ASSIGNMENT_CONFLICT') {
         return { effective: null, usability: 'CONFLICT' };
@@ -126,11 +126,7 @@ export class TrackingContextService {
       throw error;
     }
     if (effective === null) return { effective: null, usability: 'UNASSIGNED' };
-    const route = await executor.query<{ status: RecordStatus }>(
-      'SELECT status FROM transit_routes WHERE id = $1',
-      [effective.direction.routeId],
-    );
-    const usable = effective.direction.status === 'ACTIVE' && route.rows[0]?.status === 'ACTIVE';
+    const usable = effective.route.status === 'ACTIVE' && effective.directions.length > 0;
     return { effective, usability: usable ? 'USABLE' : 'INACTIVE' };
   }
 }

@@ -1197,7 +1197,7 @@
       ],
       "pathParams": [],
       "query": [],
-      "body": "routeDirectionId: string (uuid); jeepneyId?: string (uuid); groupId?: string (uuid)",
+      "body": "routeId: string (uuid); jeepneyId?: string (uuid); groupId?: string (uuid)",
       "success": [
         "201 {assignment}"
       ],
@@ -1223,7 +1223,7 @@
       ],
       "pathParams": [],
       "query": [
-        "routeDirectionId?: string (uuid)",
+        "routeId?: string (uuid)",
         "jeepneyId?: string (uuid)",
         "groupId?: string (uuid)",
         "activeOnly?: boolean (default true)",
@@ -1245,14 +1245,14 @@
     },
     {
       "method": "GET",
-      "path": "/api/admin/route-directions/{directionId}/assignment-impact",
-      "operationId": "getRouteDirectionAssignmentImpact",
+      "path": "/api/admin/transit-routes/{routeId}/assignment-impact",
+      "operationId": "getRouteAssignmentImpact",
       "guard": "ADMIN",
       "consumers": [
         "E"
       ],
       "pathParams": [
-        "directionId: string (uuid)"
+        "routeId: string (uuid)"
       ],
       "query": [
         "page?: integer (1–∞, default 1)",
@@ -1288,7 +1288,7 @@
       "query": [],
       "body": "none",
       "success": [
-        "200 {effectiveRouteDirection}"
+        "200 {effectiveRoute}"
       ],
       "paginated": false,
       "statuses": [

@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 
 import { AdminTrackingReadService } from '../src/tracking/admin-tracking-read-service.js';
 import { projectAdaptiveMobile, type PrivateLiveRecord } from '../src/tracking/adaptive-mobile-projection.js';
+import { TransitService } from '../src/services/transit-service.js';
 import { MobileTrackingReadService } from '../src/tracking/mobile-tracking-read-service.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -41,10 +42,13 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await insert('jeepneys', { id: jeepney, operator_id: op, created_by_user_id: owner,
       plate_no: plate, color_hex: '#112233', status: 'ACTIVE' });
     await insert('fleet_group_jeepneys', { group_id: group, jeepney_id: jeepney });
+    await insert('driver_jeepney_assignments',{driver_id:driver,jeepney_id:jeepney,assigned_by_user_id:owner});
     await insert('transit_routes', { id: route, route_code: route, public_name: 'Synthetic Route',
       route_color_hex: '#123456', status: 'ACTIVE' });
     await client.query(`INSERT INTO route_directions(id, route_id, direction_label, origin_name, destination_name, geometry, status)
       VALUES ($1, $2, 'OUTBOUND', 'A', 'B', ST_GeomFromText('LINESTRING(123.88 10.29,123.88 10.31)', 4326), 'ACTIVE')`, [direction, route]);
+    const assignment = randomUUID();
+    await insert('vehicle_route_assignments',{id:assignment,jeepney_id:jeepney,route_id:route,assigned_by_user_id:owner});
     const now = new Date();
     await insert('vehicle_applications', { id: application, jeepney_id: jeepney, status: 'APPROVED',
       submitted_by_user_id: owner, reviewed_by_user_id: owner, reviewed_at: now });
@@ -61,18 +65,32 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await client.query(`INSERT INTO vehicle_latest_states(jeepney_id, writer_fence, mapping_id, gps_device_id,
       mapping_mapped_at, mapping_fingerprint, traccar_device_id, traccar_position_id, fix_time, device_time,
       server_time, latitude, longitude, speed_kph, heading, last_successful_update_at, fresh_until, observed_at,
-      location_status, location_reason, tracker_status, status_source, route_direction_id, route_resolution,
+      location_status, location_reason, tracker_status, status_source, route_id, route_direction_id, route_assignment_id, route_resolution,
       context_version, context_cutover_at, route_compliance, distance_m)
       SELECT j.id, lease.fence, m.id, m.gps_device_id, m.mapped_at, repeat('a',64), 1, 1,
         stamp.fix, stamp.fix, stamp.fix, 10.3, 123.88, 20, 90, stamp.fix,
         stamp.fix + interval '30 seconds', stamp.fix,
-        'FRESH','VALID_FIX','ONLINE','DEVICE',$2,'RESOLVED',j.tracking_context_version,
+        'FRESH','VALID_FIX','ONLINE','DEVICE',$3,$2,$4,'RESOLVED',j.tracking_context_version,
         j.tracking_context_changed_at,'ON_ROUTE',0
       FROM jeepneys j JOIN traccar_device_mappings m ON m.jeepney_id = j.id
       CROSS JOIN tracking_bridge_leases lease CROSS JOIN (SELECT statement_timestamp() - interval '1 second' AS fix) stamp
-      WHERE j.id = $1`, [jeepney, direction]);
+      WHERE j.id = $1`, [jeepney, direction, route, assignment]);
 
     const read = new MobileTrackingReadService(client);
+    expect((await read.driverVehicle(driverUser)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
+    await expect(read.driverVehicle(otherOwner)).rejects.toMatchObject({statusCode:404});
+    expect((await new AdminTrackingReadService(client).operatorVehicles(owner)).vehicles).toMatchObject([{jeepneyId:jeepney,assignedRouteId:route,routeId:route,groupIds:[group]}]);
+    expect((await new AdminTrackingReadService(client).operatorVehicles(otherOwner)).vehicles).toEqual([]);
+    const effective = await new TransitService(pool).resolveEffectiveRoute(jeepney,client);
+    expect(effective).toMatchObject({routeId:route, direction:{id:direction}, directions:[{id:direction}]});
+    await client.query("UPDATE vehicle_latest_states SET route_resolution='AMBIGUOUS',route_direction_id=NULL,route_compliance='UNKNOWN' WHERE jeepney_id=$1",[jeepney]);
+    expect((await new TransitService(pool).resolveEffectiveRoute(jeepney,client))?.direction).toBeNull();
+    expect((await read.direction(direction)).vehicles).toEqual([]);
+    expect((await read.directionEntitlements(direction)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
+    await client.query("UPDATE vehicle_latest_states SET route_compliance='OFF_ROUTE',reentry_required=true,distance_m=400 WHERE jeepney_id=$1",[jeepney]);
+    expect((await read.group(group,actor(owner,['OPERATOR']))).vehicles).toMatchObject([{routeId:route,directionId:null,routeCompliance:'OFF_ROUTE'}]);
+    expect((await new AdminTrackingReadService(client).vehicle(jeepney)).vehicle).toMatchObject({routeId:route,directionId:null,routeCompliance:'OFF_ROUTE',deviationDistanceM:400});
+    await client.query("UPDATE vehicle_latest_states SET route_resolution='RESOLVED',route_direction_id=$2,route_compliance='ON_ROUTE',reentry_required=false,distance_m=0 WHERE jeepney_id=$1",[jeepney,direction]);
     // A dedicated read-only role must not rely on owner privileges or unrelated identity tables.
     const readerRole = 'commuter_reader_' + randomUUID().replaceAll('-', '');
     const schema = process.env.TEST_DATABASE_SCHEMA ?? 'dbo';
@@ -82,7 +100,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await client.query(`GRANT SELECT ON route_directions, transit_routes, fleet_groups, operators,
       fleet_group_drivers, drivers, tracking_bridge_leases, vehicle_latest_states, jeepneys,
       fleet_group_jeepneys, traccar_device_mappings, gps_devices, gps_setup_requests,
-      vehicle_applications TO "${readerRole}"`);
+      vehicle_applications, vehicle_route_assignments TO "${readerRole}"`);
     await client.query(`SET LOCAL ROLE "${readerRole}"`);
     try {
       expect((await read.direction(direction)).vehicles).toMatchObject([{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233'}]);
@@ -133,7 +151,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     if (e === undefined) throw new Error('Missing fixture entitlement');
     const hotFix = new Date(Date.parse(entitlement.snapshotAt) - 1_000);
     const hot: PrivateLiveRecord = {
-      schemaVersion: 1, jeepneyId: jeepney, directionId: direction,
+      schemaVersion: 1, jeepneyId: jeepney, routeId: route, directionId: direction,
       writerFence: e.writerFence, contextVersion: e.contextVersion, revision: '10',
       routeCompliance: 'ON_ROUTE', commuterEligible: true, distanceM: 0,
       trackerStatus:'ONLINE', motionStatus:'MOVING',
@@ -147,6 +165,8 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     const admin = new AdminTrackingReadService(client,readHot);
     expect(await admin.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'CURRENT',
       stateRevision:'10',position:{latitude:10.301}}});
+    const offRoute = new AdminTrackingReadService(client,async()=>new Map([[jeepney,{...hot,directionId:null,routeCompliance:'OFF_ROUTE',distanceM:350}]]));
+    expect((await offRoute.vehicle(jeepney)).vehicle).toMatchObject({routeId:route,directionId:null,routeCompliance:'OFF_ROUTE',deviationDistanceM:350});
     const outage = new AdminTrackingReadService(client,async()=>{throw new Error('fixture Redis outage');});
     expect(await outage.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'LAST_KNOWN',
       trackerStatus:'UNKNOWN',availableUntil:null}});

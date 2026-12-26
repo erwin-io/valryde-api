@@ -2,15 +2,19 @@ import type pg from 'pg';
 
 import { publicVehicleMetadata, projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
 import { ApiError } from '../lib/api-error.js';
+import { effectiveRouteDecisions } from '../services/transit-service.js';
 
 const maximumVehicles = 1_000;
 
 interface SnapshotRow {
   snapshot_at: Date;
+  scope_id?: string | null;
   authorized: boolean;
   available: boolean;
   jeepney_id: string | null;
   direction_id: string | null;
+  route_id: string | null;
+  active_direction_ids: string[] | null;
   latitude: number | null;
   longitude: number | null;
   heading: number | null;
@@ -27,7 +31,7 @@ interface SnapshotRow {
 
 // Scope authorization, eligibility and snapshot clock share one database view.
 const directionScope = `
-  SELECT d.id, d.corridor_m FROM route_directions d
+  SELECT d.id, d.route_id, d.corridor_m FROM route_directions d
   JOIN transit_routes r ON r.id = d.route_id AND r.status = 'ACTIVE'
   WHERE d.id = $1::uuid AND d.status = 'ACTIVE'`;
 const groupScope = `
@@ -42,32 +46,54 @@ const groupScope = `
           AND d.operator_id = g.operator_id AND d.status = 'ACTIVE'
       )))`;
 
-function snapshotSql(direction: boolean, entitlement = false) {
+const driverScope = `SELECT j.id FROM drivers d
+  JOIN driver_jeepney_assignments a ON a.driver_id=d.id AND a.active_to IS NULL AND a.active_from<=statement_timestamp()
+  JOIN jeepneys j ON j.id=a.jeepney_id AND j.operator_id=d.operator_id AND j.status='ACTIVE'
+  JOIN operators o ON o.id=d.operator_id AND o.status='ACTIVE'
+  WHERE d.user_id=$1::uuid AND d.status='ACTIVE'`;
+
+function snapshotSql(direction: boolean, entitlement = false, driver = false) {
   return `
 WITH clock AS (SELECT statement_timestamp() AS now),
-scope AS (${direction ? directionScope : groupScope}),
+scope AS (${driver ? driverScope : direction ? directionScope : groupScope}),
+${effectiveRouteDecisions(direction ?
+  `EXISTS (SELECT 1 FROM vehicle_route_assignments a JOIN scope ON scope.route_id=a.route_id
+      WHERE a.active_to IS NULL AND (a.jeepney_id=jeepney.id OR EXISTS (
+        SELECT 1 FROM fleet_group_jeepneys m WHERE m.jeepney_id=jeepney.id AND m.group_id=a.group_id)))` :
+  driver ? `jeepney.id IN (SELECT id FROM scope)` : `EXISTS (SELECT 1 FROM fleet_group_jeepneys m JOIN scope ON m.group_id=scope.id WHERE m.jeepney_id=jeepney.id)`)},
 lease AS (
   SELECT fence, expires_at FROM tracking_bridge_leases CROSS JOIN clock
   WHERE deployment_key = 'primary' AND phase = 'RUNNING' AND owner_id IS NOT NULL
     AND expires_at > clock.now
 ),
 candidates AS (
-  SELECT j.id AS jeepney_id, s.route_direction_id AS direction_id, s.latitude, s.longitude,
+  SELECT j.id AS jeepney_id,
+    ${direction && entitlement ? 'scope.id' : "CASE WHEN s.route_resolution='RESOLVED' AND observed.id IS NOT NULL AND s.route_id=decision.route_id THEN s.route_direction_id END"} AS direction_id,
+    decision.route_id, ARRAY(SELECT d.id FROM route_directions d JOIN transit_routes tr ON tr.id=d.route_id
+      WHERE d.route_id=decision.route_id AND d.status='ACTIVE' AND tr.status='ACTIVE') AS active_direction_ids,
+    s.latitude, s.longitude,
     s.heading, s.fix_time, LEAST(s.fresh_until, lease.expires_at) AS available_until,
-    s.route_compliance AS compliance, s.writer_fence::text AS writer_fence,
+    CASE WHEN s.route_id=decision.route_id AND EXISTS(SELECT 1 FROM route_directions d JOIN transit_routes tr ON tr.id=d.route_id AND tr.status='ACTIVE' WHERE d.route_id=decision.route_id AND d.status='ACTIVE') AND (s.route_resolution='RESOLVED' AND observed.id IS NOT NULL OR s.route_resolution='AMBIGUOUS' AND s.route_compliance='OFF_ROUTE') THEN s.route_compliance ELSE 'UNKNOWN' END AS compliance, s.writer_fence::text AS writer_fence,
     s.context_version::text AS context_version, lease.expires_at AS lease_expires_at,
     ${direction ? 'scope.corridor_m' : 'NULL::integer'} AS corridor_m,
     ${direction ? 'j.plate_no::text' : 'NULL::text'} AS plate_no,
     ${direction ? 'j.color_hex' : 'NULL::text'} AS color_hex
   FROM scope
   ${direction ? `
-  JOIN vehicle_latest_states s ON s.route_direction_id = scope.id
-    AND s.route_resolution = 'RESOLVED' ${entitlement ? '' : "AND s.route_compliance = 'ON_ROUTE' AND s.distance_m <= scope.corridor_m"}
-  JOIN jeepneys j ON j.id = s.jeepney_id` : `
+  JOIN effective_route_decisions decision ON decision.route_id=scope.route_id
+  JOIN jeepneys j ON j.id=decision.jeepney_id
+  JOIN vehicle_latest_states s ON s.jeepney_id=j.id
+    ${entitlement ? '' : "AND s.route_direction_id=scope.id AND s.route_resolution='RESOLVED' AND s.route_id=scope.route_id AND s.route_compliance='ON_ROUTE' AND s.distance_m<=scope.corridor_m"}` : driver ? `
+  JOIN jeepneys j ON j.id=scope.id
+  JOIN effective_route_decisions decision ON decision.jeepney_id=j.id
+  JOIN vehicle_latest_states s ON s.jeepney_id=j.id` : `
   JOIN fleet_group_jeepneys member ON member.group_id = scope.id
-  JOIN jeepneys j ON j.id = member.jeepney_id AND j.operator_id = scope.operator_id
-  JOIN vehicle_latest_states s ON s.jeepney_id = j.id`}
-  JOIN lease ON lease.fence = s.writer_fence
+  JOIN jeepneys j ON j.id=member.jeepney_id AND j.operator_id=scope.operator_id
+  JOIN effective_route_decisions decision ON decision.jeepney_id=j.id
+  JOIN vehicle_latest_states s ON s.jeepney_id=j.id`}
+  LEFT JOIN route_directions observed ON observed.id=s.route_direction_id AND observed.route_id=decision.route_id AND observed.status='ACTIVE'
+  AND EXISTS(SELECT 1 FROM transit_routes tr WHERE tr.id=observed.route_id AND tr.status='ACTIVE')
+    JOIN lease ON lease.fence = s.writer_fence
   JOIN traccar_device_mappings m ON m.id = s.mapping_id AND m.jeepney_id = j.id
     AND m.gps_device_id = s.gps_device_id
     AND date_trunc('milliseconds', m.mapped_at) = date_trunc('milliseconds', s.mapping_mapped_at)
@@ -79,10 +105,10 @@ candidates AS (
   CROSS JOIN clock
   WHERE j.status = 'ACTIVE' AND j.tracking_context_version = s.context_version
     ${entitlement ? '' : "AND s.tracker_status = 'ONLINE' AND s.location_status = 'FRESH' AND s.fix_time <= clock.now AND s.fresh_until > clock.now"}
-  ORDER BY j.id LIMIT ${direction ? '$2' : '$5'}
+  ORDER BY j.id LIMIT ${direction || driver ? '$2' : '$5'}
 )
 SELECT clock.now AS snapshot_at, EXISTS(SELECT 1 FROM scope) AS authorized,
-  EXISTS(SELECT 1 FROM lease) AS available, candidates.*
+  EXISTS(SELECT 1 FROM lease) AS available, ${driver ? '(SELECT id FROM scope LIMIT 1) AS scope_id,' : ''} candidates.*
 FROM clock LEFT JOIN candidates ON true ORDER BY candidates.jeepney_id`;
 }
 
@@ -102,6 +128,12 @@ export class MobileTrackingReadService {
       operator, !operator && actor.roles.includes('DRIVER'), maximumVehicles + 1]);
   }
 
+  async driverVehicle(actorId: string) {
+    const sql=snapshotSql(false,this.readLive!==undefined,true), input=[actorId,2];
+    if(this.readLive!==undefined) return projectAdaptiveMobile(await this.readEntitlements('driver-self','',sql,input),this.readLive);
+    return this.read('driver-self','',sql,input);
+  }
+
   /** Private business entitlement lookup, independent of durable fix freshness.
    * Never expose this result directly to a public mobile client. */
   directionEntitlements(directionId: string) {
@@ -116,15 +148,16 @@ export class MobileTrackingReadService {
     ]);
   }
 
-  private async readEntitlements(kind: 'route-direction' | 'fleet-group', id: string, sql: string, values: unknown[]) {
+  private async readEntitlements<K extends 'route-direction' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
     const { rows } = await this.pool.query<SnapshotRow>(sql, values);
     const first = rows[0];
     if (first === undefined) throw new Error('Missing scoped tracking entitlement metadata');
-    if (!first.authorized) throw new ApiError(404, 'NOT_FOUND', 'Tracking scope not found');
-    if (rows.length > maximumVehicles) throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large');
+    if (!first.authorized || (kind==='driver-self' && !first.scope_id)) throw new ApiError(404, 'NOT_FOUND', 'Tracking scope not found');
+    if(kind==='driver-self') id=first.scope_id!;
+    if (rows.length > maximumVehicles || (kind==='driver-self' && rows.length>1)) throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large');
     const vehicles = rows.flatMap(row => row.jeepney_id === null || row.writer_fence === null ||
       row.context_version === null || row.lease_expires_at === null ? [] : [{
-        jeepneyId: row.jeepney_id, directionId: row.direction_id, writerFence: row.writer_fence,
+        jeepneyId: row.jeepney_id, routeId: row.route_id, directionId: row.direction_id, activeDirectionIds: row.active_direction_ids ?? [], writerFence: row.writer_fence,
         contextVersion: row.context_version, leaseExpiresAt: row.lease_expires_at.toISOString(),
         corridorM: row.corridor_m,
         ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
@@ -133,16 +166,18 @@ export class MobileTrackingReadService {
       availability: first.available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const, vehicles };
   }
 
-  private async read(kind: 'route-direction' | 'fleet-group', id: string, sql: string, values: unknown[]) {
+  private async read<K extends 'route-direction' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
     const { rows } = await this.pool.query<SnapshotRow>(sql, values);
     const first = rows[0];
     if (first === undefined) throw new Error('Missing scoped tracking snapshot metadata');
-    if (!first.authorized) throw new ApiError(404, 'NOT_FOUND', 'Tracking scope not found');
-    if (rows.length > maximumVehicles) throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large');
+    if (!first.authorized || (kind==='driver-self' && !first.scope_id)) throw new ApiError(404, 'NOT_FOUND', 'Tracking scope not found');
+    if(kind==='driver-self') id=first.scope_id!;
+    if (rows.length > maximumVehicles || (kind==='driver-self' && rows.length>1)) throw new ApiError(422, 'VALIDATION_ERROR', 'Tracking scope is too large');
     const vehicles = rows.flatMap((row) =>
       row.jeepney_id === null || row.latitude === null || row.longitude === null || row.heading === null ||
         row.fix_time === null || row.available_until === null || row.compliance === null ? [] : [{
           jeepneyId: row.jeepney_id,
+          routeId: row.route_id,
           directionId: row.direction_id,
           ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
           routeCompliance: row.compliance,

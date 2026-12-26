@@ -128,7 +128,7 @@ test('real Fastify roles, committed Postgres invalidation across gateway process
       mapping_mapped_at=m.mapped_at,mapping_fingerprint=repeat('a',64),traccar_device_id=1,traccar_position_id=1,
       fix_time=t.fix,device_time=t.fix,server_time=t.fix,latitude=10.3,longitude=123.88,speed_kph=24,heading=90,
       last_successful_update_at=t.fix,fresh_until=t.fix+interval '30 seconds',observed_at=t.fix,location_status='FRESH',
-      location_reason='VALID_FIX',tracker_status='ONLINE',status_source='DEVICE',route_direction_id=$2,
+      location_reason='VALID_FIX',tracker_status='ONLINE',status_source='DEVICE',route_id=(SELECT route_id FROM dbo.route_directions WHERE id=$2),route_direction_id=$2,
       route_resolution='RESOLVED',context_version=j.tracking_context_version,context_cutover_at=j.tracking_context_changed_at,
       route_compliance='ON_ROUTE',distance_m=0 FROM dbo.jeepneys j
       JOIN dbo.traccar_device_mappings m ON m.jeepney_id=j.id

@@ -143,6 +143,29 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### Route-level assignment and observed direction (candidate)
+
+- Migration 016 adds canonical immutable route identity to every assignment, preserves
+  legacy assignment IDs/intervals/direction provenance, prevents new direction-based
+  assignment writes, and fences older directional tracking checkpoints. No new tables.
+- Effective route reads return the route plus active current-plan directions and a
+  nullable fresh, mapping/context/lease-qualified observed direction, not a chosen
+  default. The durable read can return null between adaptive checkpoint updates;
+  scoped live snapshots use separately validated hot data. Direct-over-group precedence,
+  conflict/ownership checks and operation-level context serialization are retained.
+- Plan projection can replace active directions while maintaining assignment route ID;
+  no historic geometry or telemetry rewriting. New minute samples and compliance
+  events retain route identity and observed direction (nullable); old samples remain
+  unknown where provenance was never stored. Route-wide confirmed OFF_ROUTE can
+  exist without an observed direction; ambiguous shared corridor remains UNKNOWN.
+- Added authenticated operator roster and own-driver tracking endpoints with no
+  caller-selected vehicle/operator ID; mobile/administrative tracking scopes keep
+  route identity separate from observed direction. Commuter direction scopes still
+  require fresh, authorized ON_ROUTE measured direction. Coordinate release of
+  migration, API, Bridge, gateway and clients; direction-based older Bridge writes
+  cannot be used as route-level observations.
+
+
 ### Unified human-account password minimum (candidate)
 
 - All four VALRYDE roles now share a length-only 8–128-character new-password policy

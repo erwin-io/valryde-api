@@ -97,22 +97,22 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
   it('T1/T2: the resolver uses the caller executor and keeps direct-over-group precedence', async () => {
     const jeepneyId = await createJeepney();
     const groupId = await createGroup([jeepneyId]);
-    await transit.assignRoute(operator, { groupId, routeDirectionId: otherDirectionId });
+    await transit.assignRoute(operator, { groupId, routeId: routeFor(otherDirectionId) });
     await withClient(async (client) => {
       await client.query('BEGIN');
       await client.query(
-        `INSERT INTO vehicle_route_assignments(jeepney_id, route_direction_id, assigned_by_user_id)
+        `INSERT INTO vehicle_route_assignments(jeepney_id, route_id, assigned_by_user_id)
          VALUES ($1, $2, $3)`,
-        [jeepneyId, directionId, operator.id],
+        [jeepneyId, routeFor(directionId), operator.id],
       );
-      expect(await transit.resolveEffectiveRouteDirection(jeepneyId, client)).toMatchObject({
+      expect(await transit.resolveEffectiveRoute(jeepneyId, client)).toMatchObject({
         source: 'DIRECT',
-        direction: { id: directionId },
+        routeId: routeFor(directionId), direction: null, directions: [expect.objectContaining({ id: directionId })],
       });
-      expect(await transit.resolveEffectiveRouteDirection(jeepneyId)).toMatchObject({
+      expect(await transit.resolveEffectiveRoute(jeepneyId)).toMatchObject({
         source: 'GROUP',
         groupId,
-        direction: { id: otherDirectionId },
+        routeId: routeFor(otherDirectionId), direction: null, directions: [expect.objectContaining({ id: otherDirectionId })],
       });
       await client.query('ROLLBACK');
     });
@@ -160,7 +160,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       await lockTrackingContexts(holder, [removed]);
       const removal = fleet.removeGroupJeepney(operator, groupId, removed);
       await waitForWaiters(removed, 1);
-      const assignment = transit.assignRoute(operator, { groupId, routeDirectionId: directionId });
+      const assignment = transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
       await waitForWaiters(removed, 2);
       await holder.query('COMMIT');
       await Promise.all([removal, assignment]);
@@ -168,15 +168,15 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     // Removal won the queue; the assignment revalidated without the removed jeepney.
     expect((await state(removed)).version).toBe('2');
     expect((await state(kept)).version).toBe('2');
-    expect(await transit.resolveEffectiveRouteDirection(removed)).toBeNull();
-    expect(await transit.resolveEffectiveRouteDirection(kept)).toMatchObject({ source: 'GROUP', groupId });
+    expect(await transit.resolveEffectiveRoute(removed)).toBeNull();
+    expect(await transit.resolveEffectiveRoute(kept)).toMatchObject({ source: 'GROUP', groupId });
   });
 
   it('T11: an A→B→A route change advances the version on every change', async () => {
     const jeepneyId = await createJeepney();
     const versions = [(await state(jeepneyId)).version];
     for (const routeDirectionId of [directionId, otherDirectionId, directionId]) {
-      await transit.assignRoute(operator, { jeepneyId, routeDirectionId });
+      await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(routeDirectionId) });
       versions.push((await state(jeepneyId)).version);
     }
     expect(versions).toEqual(['1', '2', '3', '4']);
@@ -185,7 +185,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
   it('T8-X8/T13: plan activation rolls back geometry and version together when its audit fails', async () => {
     const ownDirectionId = await createDirection('ROLLBACK');
     const jeepneyId = await createJeepney();
-    await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
+    await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(ownDirectionId) });
     const before = await state(jeepneyId);
     const prepared = await preparePlan(ownDirectionId, { corridorM:250, geometry:{type:'LineString',coordinates:[[123.8,10.2],[123.81,10.21]]} });
     await failAuditFor(await routeOf(ownDirectionId), async () => {
@@ -228,7 +228,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const ownDirectionId = await createDirection('ANCHOR-TIMEOUT');
     const routeId = await routeOf(ownDirectionId);
     const jeepneyId = await createJeepney();
-    await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
+    await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(ownDirectionId) });
     const before = await state(jeepneyId);
     await withClient(async (holder) => {
       await holder.query('BEGIN');
@@ -253,7 +253,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     await withClient(async (holder) => {
       await holder.query('BEGIN');
       await lockTrackingContexts(holder, [member]);
-      const assignment = transit.assignRoute(operator, { groupId, routeDirectionId: directionId });
+      const assignment = transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
       await waitForWaiters(member, 1);
       await pool.query('INSERT INTO fleet_group_jeepneys(group_id, jeepney_id) VALUES ($1, $2)', [
         groupId,
@@ -264,7 +264,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     });
     expect((await state(member)).version).toBe('2');
     expect((await state(lateMember)).version).toBe('2');
-    expect(await transit.resolveEffectiveRouteDirection(lateMember)).toMatchObject({ source: 'GROUP' });
+    expect(await transit.resolveEffectiveRoute(lateMember)).toMatchObject({ source: 'GROUP' });
   });
 
   for (const [target, assignmentScope] of [
@@ -303,8 +303,8 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
         assignment = transit.assignRoute(
           operator,
           groupId === undefined
-            ? { jeepneyId, routeDirectionId: newDirectionId }
-            : { groupId, routeDirectionId: newDirectionId },
+            ? { jeepneyId, routeId: routeFor(newDirectionId) }
+            : { groupId, routeId: routeFor(newDirectionId) },
         );
         const order = await Promise.race([
           assignment.then(() => 'assignment-committed'),
@@ -399,7 +399,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       await lockTrackingAnchors(holder, 'group', [groupId]);
       await lockTrackingContexts(holder, [ids[0] ?? '']);
       await expect(
-        transit.assignRoute(operator, { groupId, routeDirectionId: directionId }),
+        transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) }),
       ).rejects.toMatchObject({ statusCode: 422, code: 'TRACKING_CONTEXT_MUTATION_TOO_LARGE' });
       await holder.query('ROLLBACK');
     });
@@ -467,14 +467,15 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     expect(resolved.mapping?.mappedAt.getTime()).toBe(mapping.mappedAt.getTime());
 
     const ownDirectionId = await createDirection('USABLE');
-    await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
+    await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(ownDirectionId) });
     expect((await context.resolve(jeepneyId, pool)).routeUsability).toBe('USABLE');
     const omitted=await preparePlan(ownDirectionId,{omitAssigned:true});
-    await expect(activatePlan(ownDirectionId,omitted)).rejects.toMatchObject({message:'PLAN_ASSIGNMENT_CONFLICT'});
+    await activatePlan(ownDirectionId,omitted);
+    expect((await context.resolve(jeepneyId,pool)).effectiveRoute?.directions[0]?.id).not.toBe(ownDirectionId);
     expect((await context.resolve(jeepneyId,pool)).routeUsability).toBe('USABLE');
     await transit.updateRoute(admin,await routeOf(ownDirectionId),{status:'INACTIVE'});
     resolved = await context.resolve(jeepneyId, pool);
-    expect(resolved).toMatchObject({ routeUsability: 'INACTIVE', telemetryEligible: true, contextVersion: '10' });
+    expect(resolved).toMatchObject({ routeUsability: 'INACTIVE', telemetryEligible: true, contextVersion: '11' });
   });
 
   it('T19: a route conflict is a route-usability outcome, and a missing jeepney is not an error', async () => {
@@ -483,14 +484,14 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       const groupId = await createGroup([jeepneyId]);
       // Raw insert: the API refuses to create this conflict, but the resolver must classify it.
       await pool.query(
-        `INSERT INTO vehicle_route_assignments(group_id, route_direction_id, assigned_by_user_id)
+        `INSERT INTO vehicle_route_assignments(group_id, route_id, assigned_by_user_id)
          VALUES ($1, $2, $3)`,
-        [groupId, routeDirectionId, operator.id],
+        [groupId, routeFor(routeDirectionId), operator.id],
       );
     }
     expect(await context.resolve(jeepneyId, pool)).toMatchObject({
       routeUsability: 'CONFLICT',
-      effectiveRouteDirection: null,
+      effectiveRoute: null,
       telemetryIneligibilityReason: 'JEEPNEY_NOT_ACTIVE',
     });
     expect(await context.resolve(randomUUID(), pool)).toMatchObject({
@@ -565,7 +566,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       statusCode: 403,
     });
     // Unchanged contract on main: the creator may still read the effective route.
-    await expect(transit.getEffectiveRouteDirection(creator, jeepneyId)).resolves.toBeNull();
+    await expect(transit.getEffectiveRoute(creator, jeepneyId)).resolves.toBeNull();
   });
 
   it('T26: removeGroupDriver and unassignDriver change visibility without a context bump', async () => {
@@ -595,7 +596,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     await withClient(async (holder) => {
       await holder.query('BEGIN');
       await lockTrackingContexts(holder, [ids[0] ?? '']);
-      const assignment = transit.assignRoute(operator, { groupId, routeDirectionId: directionId });
+      const assignment = transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
       await waitForWaiters(ids[0] ?? '', 1);
       await pool.query('INSERT INTO fleet_group_jeepneys(group_id, jeepney_id) VALUES ($1, $2)', [groupId, extra]);
       await holder.query('COMMIT');
@@ -652,8 +653,8 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const direct = await createJeepney();
     const grouped = await createJeepney();
     const unrelated = await createJeepney();
-    await transit.assignRoute(operator, { jeepneyId: direct, routeDirectionId });
-    await transit.assignRoute(operator, { groupId: await createGroup([grouped]), routeDirectionId });
+    await transit.assignRoute(operator, { jeepneyId: direct, routeId });
+    await transit.assignRoute(operator, { groupId: await createGroup([grouped]), routeId });
     const before = await versions([direct, grouped, unrelated]);
 
     await transit.updateRoute(admin, routeId, { publicName: 'Renamed only' });
@@ -735,7 +736,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     await withClient(async (holder) => {
       await holder.query('BEGIN');
       await lockTrackingContexts(holder, [removed]);
-      const assignment = transit.assignRoute(operator, { groupId, routeDirectionId: directionId });
+      const assignment = transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
       await waitForWaiters(removed, 1);
       const removal = fleet.removeGroupJeepney(operator, groupId, removed);
       await waitForWaiters(removed, 2);
@@ -743,22 +744,22 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
       await Promise.all([assignment, removal]);
     });
     expect(await versions([removed, kept])).toEqual([3, 2]);
-    expect(await transit.resolveEffectiveRouteDirection(removed)).toBeNull();
-    expect(await transit.resolveEffectiveRouteDirection(kept)).toMatchObject({ source: 'GROUP', groupId });
+    expect(await transit.resolveEffectiveRoute(removed)).toBeNull();
+    expect(await transit.resolveEffectiveRoute(kept)).toMatchObject({ source: 'GROUP', groupId });
   });
 
   it('T16: plan activation prevents late assignments from entering the affected set', async () => {
     const ownDirectionId = await createDirection('EXPAND');
     const assigned = await createJeepney();
     const late = await createJeepney();
-    await transit.assignRoute(operator, { jeepneyId: assigned, routeDirectionId: ownDirectionId });
+    await transit.assignRoute(operator, { jeepneyId: assigned, routeId: routeFor(ownDirectionId) });
     const plan=await preparePlan(ownDirectionId,{corridorM:180});
     await withClient(async (holder) => {
       await holder.query('BEGIN');
       await lockTrackingContexts(holder,[assigned]);
       const edit=activatePlan(ownDirectionId,plan);
       await waitForWaiters(assigned,1);
-      const assignment=transit.assignRoute(operator,{jeepneyId:late,routeDirectionId:ownDirectionId});
+      const assignment=transit.assignRoute(operator,{jeepneyId:late,routeId: routeFor(ownDirectionId)});
       await waitForAdvisoryWaiterCount(2);
       await holder.query('COMMIT');
       await Promise.all([edit,assignment]);
@@ -771,7 +772,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     const ownDirectionId = await createDirection('COMPETE');
     const routeId = await routeOf(ownDirectionId);
     const jeepneyId = await createJeepney();
-    await transit.assignRoute(operator, { jeepneyId, routeDirectionId: ownDirectionId });
+    await transit.assignRoute(operator, { jeepneyId, routeId: routeFor(ownDirectionId) });
     const plan=await preparePlan(ownDirectionId,{geometry:{type:'LineString',coordinates:[[123.8,10.2],[123.81,10.21]]}});
     await withClient(async (holder) => {
       await holder.query('BEGIN');
@@ -786,16 +787,16 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     expect(await versions([jeepneyId])).toEqual([4]);
     const resolved = await context.resolve(jeepneyId, pool);
     expect(resolved.routeUsability).toBe('INACTIVE');
-    expect(resolved.effectiveRouteDirection?.direction.geometry.coordinates).toHaveLength(2);
+    expect(resolved.effectiveRoute?.directions[0]?.geometry.coordinates).toHaveLength(2);
   });
 
   it('T13: a failed group route assignment leaves members, versions and the old assignment intact', async () => {
     const members = [await createJeepney(), await createJeepney()];
     const groupId = await createGroup(members);
-    const previous = await transit.assignRoute(operator, { groupId, routeDirectionId: directionId });
+    const previous = await transit.assignRoute(operator, { groupId, routeId: routeFor(directionId) });
     const before = await versions(members);
     await injectAuditError(groupId, 'P0001', 1_000, () =>
-      expect(transit.assignRoute(operator, { groupId, routeDirectionId: otherDirectionId })).rejects.toMatchObject({
+      expect(transit.assignRoute(operator, { groupId, routeId: routeFor(otherDirectionId) })).rejects.toMatchObject({
         code: 'P0001',
       }),
     );
@@ -996,6 +997,8 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     return result.rows[0]?.id ?? '';
   }
 
+  const routeIdsByDirection = new Map<string,string>();
+  const routeFor = (id:string):string => routeIdsByDirection.get(id)!;
   async function createDirection(label: string): Promise<string> {
     const route = await pool.query<{ id: string }>(
       `INSERT INTO transit_routes(route_code, public_name, route_color_hex, status)
@@ -1017,6 +1020,7 @@ describeDatabase('Stage 13b tracking context generation with PostgreSQL', () => 
     await pool.query(`INSERT INTO route_operating_plan_directions(plan_id,route_id,direction_id,direction_label,origin_name,destination_name,geometry,corridor_m,status)
       SELECT $1,route_id,id,direction_label,origin_name,destination_name,geometry,corridor_m,status FROM route_directions WHERE id=$2`,[normal,id]);
     await pool.query('UPDATE route_operating_plan_state SET live_plan_id=$2,default_plan_id=$2 WHERE route_id=$1',[routeId,normal]);
+    routeIdsByDirection.set(id,routeId);
     return id;
   }
 

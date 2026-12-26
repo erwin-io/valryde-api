@@ -33,18 +33,22 @@ export interface VehicleRouteAssignment {
   id: string;
   jeepneyId: string | null;
   groupId: string | null;
-  routeDirectionId: string;
+  routeId: string;
+  routeDirectionId: string | null;
   assignedByUserId: string;
   activeFrom: Date;
   activeTo: Date | null;
 }
 
-export interface EffectiveRouteDirection {
+export interface EffectiveRoute {
   source: 'DIRECT' | 'GROUP';
   assignmentId: string;
   groupId: string | null;
   activeFrom: Date;
-  direction: RouteDirection;
+  routeId: string;
+  route: TransitRoute;
+  directions: RouteDirection[];
+  direction: RouteDirection | null;
 }
 
 export interface AffectedJeepney {
@@ -56,7 +60,7 @@ export interface AffectedJeepney {
 }
 
 export interface RouteAssignmentImpact {
-  routeDirectionId: string;
+  routeId: string;
   activeDirectAssignmentCount: number;
   activeGroupAssignmentCount: number;
   affectedJeepneyCount: number;
@@ -87,10 +91,12 @@ export function serializeVehicleRouteAssignment(assignment: VehicleRouteAssignme
   };
 }
 
-export function serializeEffectiveRouteDirection(effective: EffectiveRouteDirection) {
+export function serializeEffectiveRoute(effective: EffectiveRoute) {
   return {
     ...effective,
     activeFrom: effective.activeFrom.toISOString(),
-    direction: serializeRouteDirection(effective.direction),
+    route: serializeTransitRoute(effective.route),
+    directions: effective.directions.map(serializeRouteDirection),
+    direction: effective.direction === null ? null : serializeRouteDirection(effective.direction),
   };
 }

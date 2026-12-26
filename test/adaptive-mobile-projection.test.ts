@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
 import { projectAdaptiveMobile, type PrivateLiveRecord } from '../src/tracking/adaptive-mobile-projection.js';
 const clock=Date.parse('2026-12-22T00:00:00Z'), iso=(ms:number)=>new Date(clock+ms).toISOString();
-const live:PrivateLiveRecord={schemaVersion:1,jeepneyId:'vehicle',writerFence:'1',contextVersion:'1',directionId:'route',
+const live:PrivateLiveRecord={schemaVersion:1,jeepneyId:'vehicle',writerFence:'1',contextVersion:'1',routeId:'route-identity',directionId:'route',
   trackerStatus:'ONLINE',routeCompliance:'ON_ROUTE',commuterEligible:true,distanceM:10,availableUntil:iso(30_000),
   position:{latitude:10.32,longitude:123.9,heading:90,fixTime:iso(0)}};
 const authority={scope:{kind:'route-direction' as const,id:'route'},snapshotAt:iso(1000),
-  availability:'AVAILABLE' as const,vehicles:[{jeepneyId:'vehicle',directionId:'route',writerFence:'1',
+  availability:'AVAILABLE' as const,vehicles:[{jeepneyId:'vehicle',routeId:'route-identity',directionId:'route',activeDirectionIds:['route','other-active'],writerFence:'1',
     contextVersion:'1',corridorM:100,leaseExpiresAt:iso(10_000),plateNo:'ABC 1234',colorHex:'#12aabb'}]};
 it('independent entitlement allows current measured Redis fix without extending lease or exposing private metadata',async()=>{
   const result=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',live]]));
@@ -25,7 +25,7 @@ it('uses authoritative metadata only and does not expand fleet DTO', async()=>{
   expect(fleet.vehicles[0]).not.toHaveProperty('colorHex');
 });
 it('rejects wrong generation, wrong route, scope-ineligible and expired Redis positions; outage fails closed',async()=>{
-  for(const change of [{writerFence:'2'},{contextVersion:'2'},{directionId:'other'},
+  for(const change of [{writerFence:'2'},{contextVersion:'2'},{directionId:'other'},{routeId:'foreign-route'},{directionId:null},
     {distanceM:101},{commuterEligible:false},{availableUntil:iso(0)}]){
     const result=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',{...live,...change}]]));
     expect(result.vehicles).toHaveLength(0);
@@ -33,4 +33,10 @@ it('rejects wrong generation, wrong route, scope-ineligible and expired Redis po
   expect(await projectAdaptiveMobile(authority,async()=>{throw new Error('outage');})).toMatchObject({
     availability:'UNAVAILABLE',vehicles:[],
   });
+});
+
+it('allows an observed direction change on the same route for authorized fleet tracking; unknown is not compliance', async()=>{
+  const fleet = {...authority,scope:{kind:'fleet-group' as const,id:'group'}};
+  expect((await projectAdaptiveMobile(fleet,async()=>new Map([['vehicle',{...live,directionId:'other-active'}]]))).vehicles[0]?.directionId).toBe('other-active');
+  expect((await projectAdaptiveMobile(fleet,async()=>new Map([['vehicle',{...live,directionId:null}]]))).vehicles[0]).toMatchObject({directionId:null,routeCompliance:'UNKNOWN'});
 });

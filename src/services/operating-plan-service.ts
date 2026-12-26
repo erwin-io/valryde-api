@@ -615,17 +615,6 @@ export class OperatingPlanService {
           ).rowCount
         )
           conflict('Event schedule overlaps another scheduled event for this route');
-        if (
-          (
-            await c.query(
-              `SELECT 1 FROM vehicle_route_assignments a JOIN route_directions rd ON rd.id=a.route_direction_id
-          WHERE a.active_to IS NULL AND rd.route_id=$1 AND NOT EXISTS (SELECT 1 FROM route_operating_plan_directions d
-            WHERE d.plan_id=$2 AND d.direction_id=a.route_direction_id AND d.status='ACTIVE') LIMIT 1`,
-              [routeId, planId],
-            )
-          ).rowCount
-        )
-          conflict('One or more assigned directions would not be active in the scheduled plan');
         await c.query(
           `UPDATE route_operating_plans SET effective_start=$2,effective_end=$3,schedule_status='SCHEDULED',
           last_reconcile_error=NULL,last_reconcile_at=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE id=$1`,

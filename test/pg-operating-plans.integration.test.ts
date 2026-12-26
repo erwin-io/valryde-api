@@ -245,7 +245,7 @@ describeDatabase('operating plan approval and effective projection', () => {
       )
     ).rows[0]!.id;
     jeepneyIds.push(jeepneyId);
-    await transit.assignRoute(operator, { jeepneyId, routeDirectionId: directionId });
+    await transit.assignRoute(operator, { jeepneyId, routeId });
   });
   it('applies reviewed event geometry atomically, keeps assignment identity, restores Normal', async () => {
     const before = await current();
@@ -257,7 +257,7 @@ describeDatabase('operating plan approval and effective projection', () => {
     expect(applied.plan_id).toBe(event.id);
     expect(applied.geometry).toEqual(eventGeometry);
     expect(Number(applied.version)).toBe(Number(before.version) + 1);
-    expect((await transit.resolveEffectiveRouteDirection(jeepneyId))?.direction.id).toBe(directionId);
+    expect((await transit.resolveEffectiveRoute(jeepneyId))?.directions[0]?.id).toBe(directionId);
     await mutation(
       'PATCH',
       `${base}/${activeEvent.id}/directions/${activeEvent.directions[0]!.id}`,
@@ -270,7 +270,7 @@ describeDatabase('operating plan approval and effective projection', () => {
     expect(restored.geometry).toEqual(normalGeometry);
     expect(Number(restored.version)).toBe(Number(before.version) + 2);
   });
-  it('blocks activation if an assigned direction is omitted', async () => {
+  it('keeps canonical assignment stable when a replacement direction activates', async () => {
     let p = (
       await mutation('POST', base, { name: 'Omission', kind: 'EVENT', serviceType: 'ONE_WAY' }, 201)
     ).json<Detail>().plan;
@@ -285,10 +285,16 @@ describeDatabase('operating plan approval and effective projection', () => {
     ).json<Detail>().plan;
     p = await action(p, 'submit');
     p = await action(p, 'approve', { reason: 'Fixture review' });
-    const prior = await current();
-    const blocked = await mutation('POST', `${base}/${p.id}/activate`, { expectedRevision: p.revision }, 409);
-    expect(blocked.json()).toMatchObject({ error: { details: { reason: 'PLAN_ASSIGNMENT_CONFLICT' } } });
-    expect(await current()).toEqual(prior);
+    const before = await transit.resolveEffectiveRoute(jeepneyId);
+    await action(p,'activate');
+    const after = await transit.resolveEffectiveRoute(jeepneyId);
+    expect(after?.assignmentId).toBe(before?.assignmentId);
+    expect(after?.routeId).toBe(routeId);
+    expect(after?.direction).toBeNull();
+    expect(after?.directions.map(d => d.id)).toEqual([p.directions[0]!.directionId]);
+    normal=(await getDetail(normal.id)).plan;
+    normal=await action(normal,'activate');
+    expect((await transit.resolveEffectiveRoute(jeepneyId))?.directions[0]?.id).toBe(directionId);
   });
   it('validates reciprocal terminals without requiring identical reverse geometry', async () => {
     let plan = (

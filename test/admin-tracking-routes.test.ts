@@ -9,12 +9,13 @@ import { adminTrackingRoutes } from '../src/routes/admin-tracking-routes.js';
 const vehicleId = '3e3754ca-f1f1-4057-9121-609bf004d923';
 const eventId = '43e39fdd-197c-4773-9711-f75171d5fdde';
 const directionId = '903c14ad-1304-4f60-94af-909cabe43af1';
+const routeId = 'beef171a-1400-4aa0-8f00-babc23248cbc';
 const now = new Date('2026-12-22T00:00:10Z');
 const before = new Date('2026-12-22T00:00:00Z');
 const later = new Date('2026-12-22T00:00:30Z');
 const live = {
   jeepney_id: vehicleId, plate_no: 'FIXTURE', color_hex: '#112233', operator_id: null,
-  route_direction_id: directionId, revision: '9007199254740993',
+  route_id: routeId, active_direction_ids: [directionId], route_direction_id: directionId, revision: '9007199254740993',
   context_current: true, lease_current: true, fresh: true, fix_not_future: true, db_now: now,
   fix_time: before, available_until: later, latitude: 10.5, longitude: 123.9,
   speed_kph: 20, heading: 0, tracker_status: 'ONLINE', motion_status: 'MOVING',
@@ -85,13 +86,21 @@ describe('Admin tracking routes and privacy', () => {
     if (locationStatus === 'NONE') expect(res.json<{ vehicle: { position: unknown } }>().vehicle.position).toBeNull();
   });
 
+  it('retains a measured route-wide deviation without inventing an observed direction', async () => {
+    const api=await boot();
+    query.mockResolvedValueOnce({rows:[{...live,route_direction_id:null}]});
+    const response=await api.inject({url:prefix+'/vehicles',headers:{authorization:'ADMIN'}});
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({vehicles:[{routeId,directionId:null,routeCompliance:'OFF_ROUTE',deviationDistanceM:120}]});
+  });
+
   it('validates and limits compliance history, exposing no provider or mapping identifiers', async () => {
     const api = await boot();
     const url = prefix + '/compliance-events?from=2026-12-01T00:00:00Z&to=2026-12-22T00:00:00Z&limit=1';
     const headers = { authorization: 'ADMIN' };
     expect((await api.inject({ url: url.replace('12-01', '10-01'), headers })).statusCode).toBe(400);
     expect(query).not.toHaveBeenCalled();
-    const event = { id: eventId, jeepney_id: vehicleId, route_direction_id: directionId,
+    const event = { id: eventId, jeepney_id: vehicleId, route_id: routeId, route_direction_id: directionId,
       event_type: 'ROUTE_DEVIATION', state_revision: '2', fix_time: before, distance_m: 120,
       corridor_m: 100, traccar_position_id: 'not-in-contract', mapping_id: 'not-in-contract',
     };
@@ -99,7 +108,7 @@ describe('Admin tracking routes and privacy', () => {
     const response = await api.inject({ url, headers });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ nextOffset: 1, events: [{ id: eventId, jeepneyId: vehicleId,
-      directionId, type: 'ROUTE_DEVIATION', stateRevision: '2', fixTime: before.toISOString(),
+      routeId, directionId, type: 'ROUTE_DEVIATION', stateRevision: '2', fixTime: before.toISOString(),
       distanceM: 120, corridorM: 100 }] });
   });
 });

@@ -134,12 +134,14 @@ async function seedFleet(n){
  const cn=await pool.connect();try{await cn.query('BEGIN');
  await cn.query(`CREATE TEMP TABLE full_fleet AS SELECT s n,gen_random_uuid() jid,gen_random_uuid() aid,gen_random_uuid() rid,gen_random_uuid() did,gen_random_uuid() mid,gen_random_uuid() bid FROM generate_series(1,$1::int) s`,[n]);
  await cn.query(`INSERT INTO jeepneys(id,operator_id,created_by_user_id,plate_no,color_hex,status,approved_at) SELECT jid,$1,$2,'FULL-'||n,'#006644','ACTIVE',now() FROM full_fleet`,[ids.operators.operatorA,ids.accounts.operatorA.id]);
- await cn.query(`INSERT INTO vehicle_route_assignments(id,jeepney_id,route_direction_id,assigned_by_user_id) SELECT rid,jid,CASE WHEN n=$3::int-1 THEN $4::uuid WHEN n=$3::int THEN $5::uuid ELSE COALESCE(($6::uuid[])[(n%$7::int)+1],$1::uuid) END,$2 FROM full_fleet`,[direction,ids.accounts.operatorA.id,n,ids.directions.routeAInbound,ids.directions.routeBOutbound,scopeDirections,groups]);
+ await cn.query(`ALTER TABLE full_fleet ADD COLUMN intended_direction_id uuid`);
+ await cn.query(`UPDATE full_fleet SET intended_direction_id=CASE WHEN n=$2::int-1 THEN $3::uuid WHEN n=$2::int THEN $4::uuid ELSE COALESCE(($5::uuid[])[(n%$6::int)+1],$1::uuid) END`,[direction,n,ids.directions.routeAInbound,ids.directions.routeBOutbound,scopeDirections,groups]);
+ await cn.query(`INSERT INTO vehicle_route_assignments(id,jeepney_id,route_id,assigned_by_user_id) SELECT f.rid,f.jid,d.route_id,$1 FROM full_fleet f JOIN route_directions d ON d.id=f.intended_direction_id`,[ids.accounts.operatorA.id]);
  await cn.query(`INSERT INTO vehicle_applications(id,jeepney_id,submitted_by_user_id,status,reviewed_by_user_id,reviewed_at) SELECT aid,jid,$1,'APPROVED',$2,now() FROM full_fleet`,[ids.accounts.operatorA.id,ids.accounts.admin.id]);
  await cn.query(`INSERT INTO gps_setup_requests(id,vehicle_application_id,jeepney_id,requested_by_user_id,status,verification_status,installed_at,verification_checks,verified_by_user_id,verified_at) SELECT bid,aid,jid,$1,'INSTALLED','VERIFIED',now(),'{"powerOk":true,"simOk":true,"serverOk":true,"gpsFixOk":true}'::jsonb,$2,now() FROM full_fleet`,[ids.accounts.operatorA.id,ids.accounts.admin.id]);
  await cn.query(`INSERT INTO gps_devices(id,imei,serial_number,status) SELECT did,'870'||lpad(n::text,12,'0'),'FULL-GPS-'||n,'ACTIVE' FROM full_fleet`);
  await cn.query(`INSERT INTO traccar_device_mappings(id,gps_setup_request_id,gps_device_id,jeepney_id,traccar_unique_id,mapped_by_user_id) SELECT mid,bid,did,jid,'full-suite-traccar-'||n,$1 FROM full_fleet`,[ids.accounts.admin.id]);
- const all=await cn.query("SELECT f.jid id,'full-suite-traccar-'||f.n AS unique,f.n,a.route_direction_id direction FROM full_fleet f JOIN vehicle_route_assignments a ON a.jeepney_id=f.jid ORDER BY f.n");await cn.query('COMMIT');return all.rows;
+ const all=await cn.query("SELECT f.jid id,'full-suite-traccar-'||f.n AS unique,f.n,f.intended_direction_id direction FROM full_fleet f ORDER BY f.n");await cn.query('COMMIT');return all.rows;
  }catch(e){await cn.query('ROLLBACK');throw e;}finally{cn.release();}
 }
 try{

@@ -3,7 +3,7 @@ import type pg from 'pg';
 import type { User } from '../domain/identity.js';
 import type {
   AffectedJeepney,
-  EffectiveRouteDirection,
+  EffectiveRoute,
   LineStringGeometry,
   RecordStatus,
   RouteDirection,
@@ -42,13 +42,16 @@ interface AssignmentRow {
   id: string;
   jeepney_id: string | null;
   group_id: string | null;
-  route_direction_id: string;
+  route_id: string;
+  route_direction_id: string | null;
   assigned_by_user_id: string;
   active_from: Date;
   active_to: Date | null;
 }
 
-interface EffectiveRouteRow extends DirectionRow {
+interface EffectiveRouteRow extends RouteRow {
+  directions: Array<Omit<DirectionRow, 'created_at' | 'updated_at'> & { created_at: string; updated_at: string }>;
+  observed_direction_id: string | null;
   assignment_id: string;
   assignment_group_id: string | null;
   assignment_active_from: Date;
@@ -257,7 +260,7 @@ export class TransitService {
     // Only status changes the tracking context of assigned jeepneys; names and colors do not.
     return runContextMutation(this.pool, {
       affected: (executor) =>
-        input.status === undefined ? Promise.resolve([]) : assignedJeepneys(executor, 'route_id', routeId),
+        input.status === undefined ? Promise.resolve([]) : assignedJeepneys(executor, routeId),
       lockAnchors: (client) => lockTrackingAnchors(client, 'route', [routeId]),
       apply: (client) => this.applyRouteUpdate(client, actor, routeId, input),
     });
@@ -309,12 +312,12 @@ export class TransitService {
 
   async assignRoute(
     actor: User,
-    input: { routeDirectionId: string; jeepneyId?: string; groupId?: string },
+    input: { routeId: string; jeepneyId?: string; groupId?: string },
   ): Promise<VehicleRouteAssignment> {
     if ((input.jeepneyId === undefined) === (input.groupId === undefined)) {
       throw new ApiError(400, 'VALIDATION_ERROR', 'Exactly one assignment target is required');
     }
-    await this.requireDirection(input.routeDirectionId, true);
+    await this.requireRoute(input.routeId, true);
     const operatorId = await this.actorOperator(actor);
     if (input.jeepneyId !== undefined) {
       await this.requireOwned('jeepneys', input.jeepneyId, operatorId);
@@ -332,26 +335,9 @@ export class TransitService {
           if (input.groupId !== undefined) {
             await lockTrackingAnchors(client, 'group', [input.groupId]);
           }
-          const target = await client.query<{ route_id: string }>(
-            'SELECT route_id FROM route_directions WHERE id = $1',
-            [input.routeDirectionId],
-          );
-          const routeId = target.rows[0]?.route_id;
-          if (routeId === undefined) {
-            throw new ApiError(409, 'ROUTE_NOT_APPROVED', 'Route direction is no longer available');
-          }
-          await lockTrackingAnchors(client, 'route', [routeId]);
-          await lockTrackingAnchors(client, 'direction', [input.routeDirectionId]);
-          // The preflight check may have raced an Admin status change. Recheck after both anchors.
-          await this.requireDirection(input.routeDirectionId, true, client);
-          const eventOnly = await client.query(
-            `SELECT 1 FROM route_operating_plan_state s JOIN route_operating_plans p ON p.id=s.live_plan_id
-             WHERE s.route_id=$1 AND p.kind='EVENT' AND NOT EXISTS (
-               SELECT 1 FROM route_operating_plan_directions d WHERE d.plan_id=s.default_plan_id
-               AND d.direction_id=$2 AND d.status='ACTIVE'
-             )`,[routeId,input.routeDirectionId],
-          );
-          if (eventOnly.rowCount) throw new ApiError(409,'ROUTE_NOT_APPROVED','This temporary event direction has no active Normal fallback; it cannot receive a permanent assignment');
+          await lockTrackingAnchors(client, 'route', [input.routeId]);
+          // The route anchor also serializes approved-plan projection changes.
+          await this.requireRoute(input.routeId, true, client);
         },
         apply: (client) => this.applyRouteAssignment(client, actor, input),
       });
@@ -366,7 +352,7 @@ export class TransitService {
   private async applyRouteAssignment(
     client: pg.PoolClient,
     actor: User,
-    input: { routeDirectionId: string; jeepneyId?: string; groupId?: string },
+    input: { routeId: string; jeepneyId?: string; groupId?: string },
   ): Promise<VehicleRouteAssignment> {
     if (input.jeepneyId !== undefined) {
       await client.query('SELECT 1 FROM jeepneys WHERE id = $1 FOR UPDATE', [input.jeepneyId]);
@@ -410,9 +396,9 @@ export class TransitService {
     );
     const result = await client.query<AssignmentRow>(
       `INSERT INTO vehicle_route_assignments(
-         jeepney_id, group_id, route_direction_id, assigned_by_user_id
+         jeepney_id, group_id, route_id, assigned_by_user_id
        ) VALUES ($1, $2, $3, $4) RETURNING *`,
-      [input.jeepneyId ?? null, input.groupId ?? null, input.routeDirectionId, actor.id],
+      [input.jeepneyId ?? null, input.groupId ?? null, input.routeId, actor.id],
     );
     const assignment = mapAssignment(requireRow(result.rows[0]));
     await this.audit(
@@ -420,7 +406,7 @@ export class TransitService {
       'VEHICLE_ROUTE_ASSIGNED',
       input.jeepneyId === undefined ? 'FLEET_GROUP' : 'JEEPNEY',
       input.jeepneyId ?? requireValue(input.groupId),
-      { routeDirectionId: input.routeDirectionId },
+      { routeId: input.routeId },
       client,
     );
     return assignment;
@@ -429,7 +415,7 @@ export class TransitService {
   async listRouteAssignments(
     actor: User,
     input: {
-      routeDirectionId?: string;
+      routeId?: string;
       jeepneyId?: string;
       groupId?: string;
       activeOnly: boolean;
@@ -442,7 +428,7 @@ export class TransitService {
     const parameters = [
       isAdmin,
       operatorId,
-      input.routeDirectionId ?? null,
+      input.routeId ?? null,
       input.jeepneyId ?? null,
       input.groupId ?? null,
       input.activeOnly,
@@ -452,7 +438,7 @@ export class TransitService {
         OR (assignment.jeepney_id IS NOT NULL AND jeepney.operator_id = $2)
         OR (assignment.group_id IS NOT NULL AND fleet_group.operator_id = $2)
       )
-      AND ($3::uuid IS NULL OR assignment.route_direction_id = $3)
+      AND ($3::uuid IS NULL OR assignment.route_id = $3)
       AND ($4::uuid IS NULL OR assignment.jeepney_id = $4)
       AND ($5::uuid IS NULL OR assignment.group_id = $5)
       AND ($6::boolean = false OR assignment.active_to IS NULL)`;
@@ -478,35 +464,35 @@ export class TransitService {
   }
 
   async getRouteAssignmentImpact(
-    routeDirectionId: string,
+    routeId: string,
     input: { page: number; pageSize: number },
   ): Promise<RouteAssignmentImpact> {
-    await this.requireDirection(routeDirectionId, false);
+    await this.requireRoute(routeId);
     // One statement: the conflict check, counts and page share a single snapshot.
     const result = await this.pool.query<AffectedJeepneyRow>(
       `WITH ${effectiveRouteDecisions(
         `EXISTS (SELECT 1 FROM vehicle_route_assignments direct
-           WHERE direct.jeepney_id = jeepney.id AND direct.active_to IS NULL AND direct.route_direction_id = $1)
+           WHERE direct.jeepney_id = jeepney.id AND direct.active_to IS NULL AND direct.route_id = $1)
          OR EXISTS (SELECT 1 FROM fleet_group_jeepneys membership
            JOIN vehicle_route_assignments inherited
              ON inherited.group_id = membership.group_id AND inherited.active_to IS NULL
-           WHERE membership.jeepney_id = jeepney.id AND inherited.route_direction_id = $1)`,
+           WHERE membership.jeepney_id = jeepney.id AND inherited.route_id = $1)`,
       )},
        affected AS (
          SELECT jeepney_id, plate_no, source, assignment_id, group_id
          FROM effective_route_decisions
-         WHERE route_direction_id = $1
+         WHERE route_id = $1
        ),
        counts AS (
          SELECT
            (SELECT count(*) FROM effective_route_decisions
-             WHERE source = 'CONFLICT' AND $1 = ANY(inherited_direction_ids))::text AS conflict_total,
+             WHERE source = 'CONFLICT' AND $1 = ANY(inherited_route_ids))::text AS conflict_total,
            (SELECT count(*) FROM affected)::text AS affected_total,
            (SELECT count(*) FROM vehicle_route_assignments
-             WHERE jeepney_id IS NOT NULL AND active_to IS NULL AND route_direction_id = $1)::text
+             WHERE jeepney_id IS NOT NULL AND active_to IS NULL AND route_id = $1)::text
              AS direct_assignment_count,
            (SELECT count(*) FROM vehicle_route_assignments
-             WHERE group_id IS NOT NULL AND active_to IS NULL AND route_direction_id = $1)::text
+             WHERE group_id IS NOT NULL AND active_to IS NULL AND route_id = $1)::text
              AS group_assignment_count
        ),
        page AS (
@@ -518,7 +504,7 @@ export class TransitService {
        FROM counts
        LEFT JOIN page ON true
        ORDER BY page.plate_no NULLS LAST, page.jeepney_id`,
-      [routeDirectionId, input.pageSize, (input.page - 1) * input.pageSize],
+      [routeId, input.pageSize, (input.page - 1) * input.pageSize],
     );
     const first = result.rows[0];
     if (Number(first?.conflict_total ?? 0) > 0) {
@@ -532,7 +518,7 @@ export class TransitService {
       .filter((row) => row.jeepney_id !== null)
       .map(mapAffectedJeepney);
     return {
-      routeDirectionId,
+      routeId,
       activeDirectAssignmentCount: Number(first?.direct_assignment_count ?? 0),
       activeGroupAssignmentCount: Number(first?.group_assignment_count ?? 0),
       affectedJeepneyCount: Number(first?.affected_total ?? 0),
@@ -540,29 +526,45 @@ export class TransitService {
     };
   }
 
-  async getEffectiveRouteDirection(
+  async getEffectiveRoute(
     actor: User,
     jeepneyId: string,
-  ): Promise<EffectiveRouteDirection | null> {
+  ): Promise<EffectiveRoute | null> {
     await this.assertCanReadJeepney(actor, jeepneyId);
-    return this.resolveEffectiveRouteDirection(jeepneyId);
+    return this.resolveEffectiveRoute(jeepneyId);
   }
 
   /** With an executor every query runs on it, so callers can resolve inside their own transaction. */
-  async resolveEffectiveRouteDirection(
+  async resolveEffectiveRoute(
     jeepneyId: string,
     executor: QueryExecutor = this.pool,
-  ): Promise<EffectiveRouteDirection | null> {
+  ): Promise<EffectiveRoute | null> {
     const result = await executor.query<EffectiveRouteRow & { decision_source: EffectiveRouteSource | null }>(
       `WITH ${effectiveRouteDecisions('jeepney.id = $1')}
        SELECT decision.source AS decision_source, assignment.id AS assignment_id,
          assignment.group_id AS assignment_group_id, assignment.active_from AS assignment_active_from,
-         rd.id, rd.route_id, rd.direction_label, rd.origin_name, rd.destination_name,
-         ST_AsGeoJSON(rd.geometry)::json AS geometry, rd.corridor_m, rd.status,
-         rd.created_at, rd.updated_at
+         tr.*,
+         COALESCE((SELECT jsonb_agg(to_jsonb(rd) || jsonb_build_object('geometry',ST_AsGeoJSON(rd.geometry)::jsonb) ORDER BY rd.id)
+           FROM route_directions rd WHERE rd.route_id=tr.id AND rd.status='ACTIVE'),'[]'::jsonb) AS directions,
+         CASE WHEN tr.status='ACTIVE' AND ls.route_id=tr.id AND ls.route_assignment_id=assignment.id
+           AND ls.route_resolution='RESOLVED' AND ls.location_status='FRESH' AND ls.tracker_status='ONLINE'
+           AND ls.fix_time<=statement_timestamp() AND ls.fresh_until>statement_timestamp()
+           AND j.status='ACTIVE' AND j.tracking_context_version=ls.context_version
+           AND lease.fence=ls.writer_fence AND lease.expires_at>statement_timestamp()
+           AND m.id IS NOT NULL AND device.status='ACTIVE' AND request.status='INSTALLED'
+           AND request.verification_status='VERIFIED' AND application.status='APPROVED'
+           THEN ls.route_direction_id END AS observed_direction_id
        FROM effective_route_decisions decision
-       LEFT JOIN vehicle_route_assignments assignment ON assignment.id = decision.assignment_id
-       LEFT JOIN route_directions rd ON rd.id = assignment.route_direction_id`,
+       LEFT JOIN vehicle_route_assignments assignment ON assignment.id=decision.assignment_id
+       LEFT JOIN transit_routes tr ON tr.id=assignment.route_id
+       LEFT JOIN jeepneys j ON j.id=decision.jeepney_id
+       LEFT JOIN vehicle_latest_states ls ON ls.jeepney_id=j.id
+       LEFT JOIN tracking_bridge_leases lease ON lease.deployment_key='primary' AND lease.phase='RUNNING' AND lease.owner_id IS NOT NULL
+       LEFT JOIN traccar_device_mappings m ON m.id=ls.mapping_id AND m.jeepney_id=j.id AND m.gps_device_id=ls.gps_device_id
+         AND date_trunc('milliseconds',m.mapped_at)=date_trunc('milliseconds',ls.mapping_mapped_at)
+       LEFT JOIN gps_devices device ON device.id=m.gps_device_id
+       LEFT JOIN gps_setup_requests request ON request.id=m.gps_setup_request_id AND request.jeepney_id=j.id
+       LEFT JOIN vehicle_applications application ON application.id=request.vehicle_application_id AND application.jeepney_id=j.id`,
       [jeepneyId],
     );
     const row = result.rows[0];
@@ -631,24 +633,14 @@ export class TransitService {
     if (result.rowCount !== 1) throw new ApiError(403, 'FORBIDDEN', 'Assignment target is outside operator scope');
   }
 
-  private async requireRoute(id: string): Promise<void> {
-    const result = await this.pool.query('SELECT 1 FROM transit_routes WHERE id = $1', [id]);
-    if (result.rowCount !== 1) throw new ApiError(404, 'NOT_FOUND', 'Transit route not found');
-  }
-
-  private async requireDirection(id: string, active: boolean, executor: QueryExecutor = this.pool): Promise<void> {
+  private async requireRoute(id: string, active = false, executor: QueryExecutor = this.pool): Promise<void> {
     const result = await executor.query(
-      `SELECT 1 FROM route_directions rd JOIN transit_routes tr ON tr.id = rd.route_id
-       WHERE rd.id = $1 AND ($2::boolean = false OR (rd.status = 'ACTIVE' AND tr.status = 'ACTIVE'))`,
+      `SELECT 1 FROM transit_routes tr WHERE tr.id=$1 AND ($2::boolean=false OR
+         (tr.status='ACTIVE' AND EXISTS (SELECT 1 FROM route_directions d WHERE d.route_id=tr.id AND d.status='ACTIVE')))`,
       [id, active],
     );
-    if (result.rowCount !== 1) {
-      throw new ApiError(
-        active ? 409 : 404,
-        active ? 'ROUTE_NOT_APPROVED' : 'NOT_FOUND',
-        active ? 'Route and direction must be active before assignment' : 'Route direction not found',
-      );
-    }
+    if (result.rowCount !== 1) throw new ApiError(active ? 409 : 404, active ? 'ROUTE_NOT_APPROVED' : 'NOT_FOUND',
+      active ? 'Route must be active with an available direction before assignment' : 'Transit route not found');
   }
 
   private async audit(
@@ -682,37 +674,34 @@ function groupJeepneys(executor: QueryExecutor, groupId: string): Promise<string
 // those whose effective route uses it, which is safe for locking and bumping.
 function assignedJeepneys(
   executor: QueryExecutor,
-  column: 'id' | 'route_id',
   id: string,
 ): Promise<string[]> {
   return executor
     .query<{ id: string }>(
       `SELECT assignment.jeepney_id AS id
        FROM vehicle_route_assignments assignment
-       JOIN route_directions rd ON rd.id = assignment.route_direction_id
-       WHERE assignment.active_to IS NULL AND assignment.jeepney_id IS NOT NULL AND rd.${column} = $1
+       WHERE assignment.active_to IS NULL AND assignment.jeepney_id IS NOT NULL AND assignment.route_id = $1
        UNION
        SELECT membership.jeepney_id
        FROM vehicle_route_assignments assignment
-       JOIN route_directions rd ON rd.id = assignment.route_direction_id
        JOIN fleet_group_jeepneys membership ON membership.group_id = assignment.group_id
-       WHERE assignment.active_to IS NULL AND rd.${column} = $1`,
+       WHERE assignment.active_to IS NULL AND assignment.route_id = $1`,
       [id],
     )
     .then((result) => result.rows.map((row) => row.id));
 }
 
-type EffectiveRouteSource = EffectiveRouteDirection['source'] | 'CONFLICT';
+type EffectiveRouteSource = EffectiveRoute['source'] | 'CONFLICT';
 
 // Canonical effective-route decision (frozen contract): an active direct jeepney assignment wins;
 // otherwise exactly one active fleet-group assignment is inherited; more than one is CONFLICT;
 // none leaves source NULL. `jeepneyScope` is a trusted SQL predicate over alias `jeepney`.
-function effectiveRouteDecisions(jeepneyScope: string): string {
+export function effectiveRouteDecisions(jeepneyScope: string): string {
   return `scoped_jeepneys AS (
     SELECT jeepney.id, jeepney.plate_no FROM jeepneys jeepney WHERE ${jeepneyScope}
   ),
   direct_active AS (
-    SELECT assignment.id, assignment.jeepney_id, assignment.route_direction_id
+    SELECT assignment.id, assignment.jeepney_id, assignment.route_id
     FROM vehicle_route_assignments assignment
     JOIN scoped_jeepneys scoped ON scoped.id = assignment.jeepney_id
     WHERE assignment.active_to IS NULL
@@ -721,9 +710,9 @@ function effectiveRouteDecisions(jeepneyScope: string): string {
     SELECT membership.jeepney_id,
       (array_agg(assignment.id ORDER BY assignment.active_from DESC, assignment.id))[1] AS assignment_id,
       (array_agg(assignment.group_id ORDER BY assignment.active_from DESC, assignment.id))[1] AS group_id,
-      (array_agg(assignment.route_direction_id ORDER BY assignment.active_from DESC, assignment.id))[1]
-        AS route_direction_id,
-      array_agg(assignment.route_direction_id) AS route_direction_ids,
+      (array_agg(assignment.route_id ORDER BY assignment.active_from DESC, assignment.id))[1]
+        AS route_id,
+      array_agg(assignment.route_id) AS route_ids,
       count(*) AS assignment_count
     FROM scoped_jeepneys scoped
     JOIN fleet_group_jeepneys membership ON membership.jeepney_id = scoped.id
@@ -744,10 +733,10 @@ function effectiveRouteDecisions(jeepneyScope: string): string {
       END AS assignment_id,
       CASE WHEN direct.id IS NULL AND inherited.assignment_count = 1 THEN inherited.group_id END AS group_id,
       CASE
-        WHEN direct.id IS NOT NULL THEN direct.route_direction_id
-        WHEN inherited.assignment_count = 1 THEN inherited.route_direction_id
-      END AS route_direction_id,
-      CASE WHEN direct.id IS NULL THEN inherited.route_direction_ids END AS inherited_direction_ids
+        WHEN direct.id IS NOT NULL THEN direct.route_id
+        WHEN inherited.assignment_count = 1 THEN inherited.route_id
+      END AS route_id,
+      CASE WHEN direct.id IS NULL THEN inherited.route_ids END AS inherited_route_ids
     FROM scoped_jeepneys scoped
     LEFT JOIN direct_active direct ON direct.jeepney_id = scoped.id
     LEFT JOIN group_active inherited ON inherited.jeepney_id = scoped.id
@@ -787,6 +776,7 @@ function mapAssignment(row: AssignmentRow): VehicleRouteAssignment {
     id: row.id,
     jeepneyId: row.jeepney_id,
     groupId: row.group_id,
+    routeId: row.route_id,
     routeDirectionId: row.route_direction_id,
     assignedByUserId: row.assigned_by_user_id,
     activeFrom: row.active_from,
@@ -796,14 +786,18 @@ function mapAssignment(row: AssignmentRow): VehicleRouteAssignment {
 
 function mapEffectiveRoute(
   row: EffectiveRouteRow,
-  source: EffectiveRouteDirection['source'],
-): EffectiveRouteDirection {
+  source: EffectiveRoute['source'],
+): EffectiveRoute {
+  const directions = row.directions.map(d => mapDirection({ ...d, created_at: new Date(d.created_at), updated_at: new Date(d.updated_at) }));
   return {
     source,
     assignmentId: row.assignment_id,
     groupId: row.assignment_group_id,
     activeFrom: row.assignment_active_from,
-    direction: mapDirection(row),
+    routeId: row.id,
+    route: mapRoute(row),
+    directions,
+    direction: directions.find(d => d.id === row.observed_direction_id) ?? null,
   };
 }
 

@@ -211,7 +211,7 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
       method: 'POST',
       url: '/api/route-assignments',
       headers: auth(operatorAToken),
-      payload: { jeepneyId: jeepneyAId, routeDirectionId: directionId },
+      payload: { jeepneyId: jeepneyAId, routeId },
     });
     expect(assignment.statusCode).toBe(201);
 
@@ -219,7 +219,7 @@ describeDatabase('transit route API with PostgreSQL and PostGIS', () => {
       method: 'POST',
       url: '/api/route-assignments',
       headers: auth(operatorAToken),
-      payload: { jeepneyId: jeepneyBId, routeDirectionId: directionId },
+      payload: { jeepneyId: jeepneyBId, routeId },
     });
     expect(crossOperatorAssignment.statusCode).toBe(403);
   });

@@ -40,6 +40,10 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
     expect((await get(group, 'ADMIN')).statusCode).toBe(403);
     expect(query).not.toHaveBeenCalled();
 
+    expect((await get('/api/tracking/me/vehicle','COMMUTER')).statusCode).toBe(403);
+    expect((await get('/api/tracking/operator/vehicles','DRIVER')).statusCode).toBe(403);
+    expect(query).not.toHaveBeenCalled();
+
     query.mockResolvedValueOnce({ rows: [{ authorized: false, snapshot_at: at, available: true }] });
     const denied = await get(group, 'DRIVER');
     expect(denied.statusCode).toBe(404);
@@ -53,28 +57,33 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
     expect(query.mock.calls[1]?.[1]).toEqual([id, actor, true, false, 1001]);
 
     query.mockResolvedValueOnce({ rows: [{ authorized: true, snapshot_at: at, available: true, jeepney_id: jeepney,
-      direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE',
+      route_id: id, direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE',
       heading: 0, traccar_device_id: 'private', plate_no: 'ABC 1234', color_hex: '#33aacc', operator_id: 'private', revision: 'private' }] });
     const allowed = await get(direction, 'COMMUTER');
     expect(allowed.headers['cache-control']).toBe('no-store');
     expect(allowed.json()).toEqual({ schemaVersion: 1, scope: { kind: 'route-direction', id },
       snapshotAt: at.toISOString(), availability: 'AVAILABLE', vehicles: [{
-        jeepneyId: jeepney, directionId: id, routeCompliance: 'ON_ROUTE', availableUntil: at.toISOString(),
+        jeepneyId: jeepney, routeId: id, directionId: id, routeCompliance: 'ON_ROUTE', availableUntil: at.toISOString(),
         plateNo: 'ABC 1234', colorHex: '#33AACC',
         position: { latitude: 10, longitude: 123, heading: 0, fixTime: at.toISOString() },
       }] });
     expect(query.mock.calls[2]?.[1]).toEqual([id, 1001]);
     expect(query.mock.calls[2]?.[0]).toContain('j.plate_no::text');
     const row = { authorized: true, snapshot_at: at, available: true, jeepney_id: jeepney,
-      direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE', heading: 0 };
+      route_id: id, direction_id: id, latitude: 10, longitude: 123, fix_time: at, available_until: at, compliance: 'ON_ROUTE', heading: 0 };
     query.mockResolvedValueOnce({ rows: [{ ...row, plate_no: 'ABC 1234', color_hex: '#112233' }] });
     const fleet = await get(group, 'OPERATOR');
-    expect(fleet.json<{ vehicles: unknown[] }>().vehicles[0]).toEqual({ jeepneyId: jeepney, directionId: id, routeCompliance: 'ON_ROUTE',
+    expect(fleet.json<{ vehicles: unknown[] }>().vehicles[0]).toEqual({ jeepneyId: jeepney, routeId: id, directionId: id, routeCompliance: 'ON_ROUTE',
       availableUntil: at.toISOString(), position: { latitude: 10, longitude: 123, heading: 0, fixTime: at.toISOString() } });
     expect(query.mock.calls[3]?.[0]).not.toContain('j.plate_no::text');
     query.mockResolvedValueOnce({ rows: [{ ...row, plate_no: ' ', color_hex: 'invalid' }] });
     const invalidMetadata = await get(direction, 'COMMUTER');
     expect(invalidMetadata.json<{ vehicles: unknown[] }>().vehicles[0]).not.toHaveProperty('plateNo');
     expect(invalidMetadata.json<{ vehicles: unknown[] }>().vehicles[0]).not.toHaveProperty('colorHex');
+    query.mockResolvedValueOnce({rows:[{...row,scope_id:jeepney}]});
+    const own=await get('/api/tracking/me/vehicle','DRIVER');
+    expect(own.statusCode).toBe(200);
+    expect(own.json()).toMatchObject({scope:{kind:'driver-self',id:jeepney},vehicles:[{jeepneyId:jeepney,routeId:id}]});
+    expect(query.mock.calls.at(-1)?.[1]).toEqual([actor,2]);
   } finally { await app.close(); }
 });

@@ -1,12 +1,14 @@
 import type { MobileTrackingReadService } from './mobile-tracking-read-service.js';
 
-type Entitlements = Awaited<ReturnType<MobileTrackingReadService['directionEntitlements']>>;
+type ScopeKind = 'route-direction' | 'fleet-group' | 'driver-self';
+type Entitlements<K extends ScopeKind> = Omit<Awaited<ReturnType<MobileTrackingReadService['directionEntitlements']>>, 'scope'> & { scope: { kind: K; id: string } };
 type Compliance = 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN';
 export interface PrivateLiveRecord {
   schemaVersion: 1;
   jeepneyId: string;
   writerFence: string;
   contextVersion: string;
+  routeId: string | null;
   directionId: string | null;
   routeCompliance: Compliance;
   trackerStatus: 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
@@ -32,7 +34,7 @@ export function publicVehicleMetadata(plate: unknown, color: unknown): PublicVeh
 /** Candidate mobile projection for a future checkpoint cutover. The
  * entitlement query remains authoritative for business visibility. No route,
  * mapping or lease authority is inferred from Redis alone. */
-export async function projectAdaptiveMobile(entitlements: Entitlements, readLive: ReadPrivateLive) {
+export async function projectAdaptiveMobile<K extends ScopeKind>(entitlements: Entitlements<K>, readLive: ReadPrivateLive) {
   const base = { schemaVersion: 1 as const, scope: entitlements.scope, snapshotAt: entitlements.snapshotAt };
   const unavailable = { ...base, availability: 'UNAVAILABLE' as const, vehicles: [] };
   if (entitlements.availability === 'UNAVAILABLE') return unavailable;
@@ -44,7 +46,9 @@ export async function projectAdaptiveMobile(entitlements: Entitlements, readLive
     const record = records.get(authority.jeepneyId);
     const p = record?.position;
     if (!record || record.schemaVersion !== 1 || record.jeepneyId !== authority.jeepneyId ||
-      record.directionId !== authority.directionId || record.writerFence !== authority.writerFence ||
+      record.routeId !== authority.routeId ||
+      (entitlements.scope.kind === 'route-direction' && record.directionId !== authority.directionId) ||
+      (record.directionId !== null && !authority.activeDirectionIds.includes(record.directionId)) || record.writerFence !== authority.writerFence ||
       record.contextVersion !== authority.contextVersion || record.trackerStatus !== 'ONLINE' ||
       !['ON_ROUTE', 'OFF_ROUTE', 'UNKNOWN'].includes(record.routeCompliance) ||
       p == null || record.availableUntil === null ||
@@ -59,7 +63,8 @@ export async function projectAdaptiveMobile(entitlements: Entitlements, readLive
         authority.corridorM === null || record.distanceM === null ||
         !Number.isFinite(record.distanceM) || record.distanceM > authority.corridorM || record.distanceM < 0)) return [];
     return [{
-      jeepneyId: authority.jeepneyId, directionId: authority.directionId, routeCompliance: record.routeCompliance,
+      jeepneyId: authority.jeepneyId, routeId: authority.routeId, directionId: record.directionId,
+      routeCompliance: record.routeId !== null && authority.activeDirectionIds.length>0 && (record.directionId!==null || record.routeCompliance==='OFF_ROUTE') ? record.routeCompliance : 'UNKNOWN' as const,
       ...(entitlements.scope.kind === 'route-direction' ? publicVehicleMetadata(authority.plateNo, authority.colorHex) : {}),
       availableUntil: new Date(expiry).toISOString(),
       position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString() },

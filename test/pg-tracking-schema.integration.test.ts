@@ -14,7 +14,7 @@ type Row = Record<string, unknown>;
 describeDatabase('Stage 13b B007/B008 tracking schema', () => {
   let pool: pg.Pool;
   let client: pg.PoolClient;
-  let jeepneyId: string, gpsDeviceId: string, directionId: string, userId: string;
+  let jeepneyId: string, gpsDeviceId: string, directionId: string, routeId: string, userId: string;
 
   const fixTime = '2026-10-23T00:00:00.000Z';
   const freshUntil = '2026-10-23T00:00:30.000Z';
@@ -33,7 +33,7 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
     location_status: 'FRESH', location_reason: 'VALID_FIX', ...overrides,
   });
   const onRoute = (overrides: Row = {}): Row => freshState({
-    route_direction_id: directionId, route_resolution: 'RESOLVED', context_version: 1,
+    route_id: routeId, route_direction_id: directionId, route_resolution: 'RESOLVED', context_version: 1,
     context_cutover_at: '2026-10-22T00:00:00Z', context_fingerprint: 'b'.repeat(64),
     route_compliance: 'ON_ROUTE', distance_m: 3, ...overrides,
   });
@@ -70,7 +70,7 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
     await client.query('SELECT pg_advisory_lock(8642100013)');
     await client.query('BEGIN');
     userId = randomUUID(); jeepneyId = randomUUID(); gpsDeviceId = randomUUID(); directionId = randomUUID();
-    const routeId = randomUUID();
+    routeId = randomUUID();
     await client.query('INSERT INTO users(id, email, display_name) VALUES ($1, $2, $3)',
       [userId, `${userId}@tracking.example.test`, 'Schema fixture']);
     await client.query(
@@ -92,6 +92,11 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
       await client.query('ROLLBACK');
       await client.query('SELECT pg_advisory_unlock(8642100013)');
     } finally { client.release(); await pool.end(); }
+  });
+
+  it('permits evidence-qualified route-wide deviation without a direction, rejects ambiguous ON_ROUTE', async()=>{
+    await accepts(()=>insert('vehicle_latest_states',freshState({route_id:routeId,route_resolution:'AMBIGUOUS',route_compliance:'OFF_ROUTE',distance_m:300,reentry_required:true})));
+    await rejects('23514',()=>insert('vehicle_latest_states',freshState({route_id:routeId,route_resolution:'AMBIGUOUS',route_compliance:'ON_ROUTE'})));
   });
 
   it('applies 007 before 008 and fails loudly on re-application', async () => {
@@ -201,7 +206,7 @@ describeDatabase('Stage 13b B007/B008 tracking schema', () => {
       await insert('vehicle_latest_states', onRoute({
         route_compliance: 'OFF_ROUTE', reentry_required: true, revision: 5, distance_m: 150 }));
       const event = (overrides: Row = {}): Row => ({
-        jeepney_id: jeepneyId, route_direction_id: directionId, mapping_id: randomUUID(), context_version: 1,
+        jeepney_id: jeepneyId, route_id: routeId, route_direction_id: directionId, mapping_id: randomUUID(), context_version: 1,
         context_fingerprint: 'b'.repeat(64), state_revision: 5, event_type: 'ROUTE_DEVIATION', from_state: 'ON_ROUTE',
         to_state: 'OFF_ROUTE', fix_time: fixTime, traccar_position_id: 41, distance_m: 150, corridor_m: 100, ...overrides,
       });

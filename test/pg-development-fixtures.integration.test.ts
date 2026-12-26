@@ -197,16 +197,17 @@ describeDatabase('development business fixtures with PostgreSQL', () => {
     );
     expect(effective.statusCode).toBe(200);
     expect(effective.json()).toMatchObject({
-      effectiveRouteDirection: {
+      effectiveRoute: {
         source: 'DIRECT',
-        direction: { id: manifest.directions.routeAOutbound },
+        routeId: manifest.routes.routeA, direction: null,
       },
     });
+    expect(effective.json<{effectiveRoute:{directions:{id:string}[]}}>().effectiveRoute.directions.map(d=>d.id)).toContain(manifest.directions.routeAOutbound);
     const noAssignment = await get(
       `/api/jeepneys/${manifest.jeepneys.noAssignmentA}/effective-route`,
       operatorAToken,
     );
-    expect(noAssignment.json()).toEqual({ effectiveRouteDirection: null });
+    expect(noAssignment.json()).toEqual({ effectiveRoute: null });
 
     const gps = await get('/api/gps-setup-requests', adminToken);
     const requests = gps.json<{ requests: Array<{ id: string; status: string; verificationStatus: string }> }>().requests;

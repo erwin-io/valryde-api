@@ -84,11 +84,13 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
   it('resolves a direct assignment as the effective route', async () => {
     const directionId = await createDirection('DIRECT');
     const jeepneyId = await createJeepney('DIRECT');
-    await assignRoute({ jeepneyId, routeDirectionId: directionId });
+    await assignRoute({ jeepneyId, routeId: routeOf(directionId) });
 
     const effective = await getEffectiveRoute(jeepneyId);
     expect(effective).toMatchObject({ source: 'DIRECT', groupId: null });
-    expect(effective?.direction.id).toBe(directionId);
+    expect(effective?.routeId).toBe(routeOf(directionId));
+    expect(effective?.direction).toBeNull();
+    expect(effective?.directions.map(d => d.id)).toContain(directionId);
   });
 
   it('resolves one inherited group assignment when no direct assignment exists', async () => {
@@ -96,11 +98,13 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const jeepneyId = await createJeepney('GROUP');
     const groupId = await createGroup('Group only');
     await addJeepneyToGroup(groupId, jeepneyId);
-    await assignRoute({ groupId, routeDirectionId: directionId });
+    await assignRoute({ groupId, routeId: routeOf(directionId) });
 
     const effective = await getEffectiveRoute(jeepneyId);
     expect(effective).toMatchObject({ source: 'GROUP', groupId });
-    expect(effective?.direction.id).toBe(directionId);
+    expect(effective?.routeId).toBe(routeOf(directionId));
+    expect(effective?.direction).toBeNull();
+    expect(effective?.directions.map(d => d.id)).toContain(directionId);
   });
 
   it('uses a direct assignment in preference to an inherited group assignment', async () => {
@@ -109,12 +113,14 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const jeepneyId = await createJeepney('PRECEDENCE');
     const groupId = await createGroup('Precedence');
     await addJeepneyToGroup(groupId, jeepneyId);
-    await assignRoute({ jeepneyId, routeDirectionId: directDirectionId });
-    await assignRoute({ groupId, routeDirectionId: groupDirectionId });
+    await assignRoute({ jeepneyId, routeId: routeOf(directDirectionId) });
+    await assignRoute({ groupId, routeId: routeOf(groupDirectionId) });
 
     const effective = await getEffectiveRoute(jeepneyId);
     expect(effective).toMatchObject({ source: 'DIRECT', groupId: null });
-    expect(effective?.direction.id).toBe(directDirectionId);
+    expect(effective?.routeId).toBe(routeOf(directDirectionId));
+    expect(effective?.direction).toBeNull();
+    expect(effective?.directions.map(d => d.id)).toContain(directDirectionId);
   });
 
   it('rejects conflicts created by group assignment or later group membership', async () => {
@@ -125,10 +131,10 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const secondGroupId = await createGroup('Conflict B');
     await addJeepneyToGroup(firstGroupId, jeepneyId);
     await addJeepneyToGroup(secondGroupId, jeepneyId);
-    await assignRoute({ groupId: firstGroupId, routeDirectionId: firstDirectionId });
+    await assignRoute({ groupId: firstGroupId, routeId: routeOf(firstDirectionId) });
 
     const assignmentConflict = await assignRoute(
-      { groupId: secondGroupId, routeDirectionId: secondDirectionId },
+      { groupId: secondGroupId, routeId: routeOf(secondDirectionId) },
       409,
     );
     expect(assignmentConflict.json()).toMatchObject({
@@ -139,8 +145,8 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const thirdGroupId = await createGroup('Conflict C');
     const fourthGroupId = await createGroup('Conflict D');
     await addJeepneyToGroup(thirdGroupId, laterMemberId);
-    await assignRoute({ groupId: thirdGroupId, routeDirectionId: firstDirectionId });
-    await assignRoute({ groupId: fourthGroupId, routeDirectionId: secondDirectionId });
+    await assignRoute({ groupId: thirdGroupId, routeId: routeOf(firstDirectionId) });
+    await assignRoute({ groupId: fourthGroupId, routeId: routeOf(secondDirectionId) });
     const membershipConflict = await app.inject({
       method: 'POST',
       url: `/api/fleet-groups/${fourthGroupId}/jeepneys`,
@@ -157,12 +163,14 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const firstDirectionId = await createDirection('REASSIGN-A');
     const secondDirectionId = await createDirection('REASSIGN-B');
     const jeepneyId = await createJeepney('REASSIGN');
-    const first = await assignRoute({ jeepneyId, routeDirectionId: firstDirectionId });
+    const first = await assignRoute({ jeepneyId, routeId: routeOf(firstDirectionId) });
     const firstAssignmentId = first.json<{ assignment: { id: string } }>().assignment.id;
-    await assignRoute({ jeepneyId, routeDirectionId: secondDirectionId });
+    await assignRoute({ jeepneyId, routeId: routeOf(secondDirectionId) });
 
     const effective = await getEffectiveRoute(jeepneyId);
-    expect(effective?.direction.id).toBe(secondDirectionId);
+    expect(effective?.routeId).toBe(routeOf(secondDirectionId));
+    expect(effective?.direction).toBeNull();
+    expect(effective?.directions.map(d => d.id)).toContain(secondDirectionId);
     const history = await pool.query<{ id: string; active_to: Date | null }>(
       `SELECT id, active_to FROM vehicle_route_assignments
        WHERE jeepney_id = $1 ORDER BY active_from`,
@@ -198,7 +206,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
       headers: auth(token(assignedDriver)),
     });
     expect(permitted.statusCode).toBe(200);
-    expect(permitted.json()).toEqual({ effectiveRouteDirection: null });
+    expect(permitted.json()).toEqual({ effectiveRoute: null });
 
     const denied = await app.inject({
       method: 'GET',
@@ -218,9 +226,9 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const groupId = await createGroup('Impact group');
     await addJeepneyToGroup(groupId, inheritedJeepneyId);
     await addJeepneyToGroup(groupId, overriddenJeepneyId);
-    await assignRoute({ jeepneyId: directJeepneyId, routeDirectionId: targetDirectionId });
-    await assignRoute({ groupId, routeDirectionId: targetDirectionId });
-    await assignRoute({ jeepneyId: overriddenJeepneyId, routeDirectionId: overrideDirectionId });
+    await assignRoute({ jeepneyId: directJeepneyId, routeId: routeOf(targetDirectionId) });
+    await assignRoute({ groupId, routeId: routeOf(targetDirectionId) });
+    await assignRoute({ jeepneyId: overriddenJeepneyId, routeId: routeOf(overrideDirectionId) });
 
     const otherOperator = await createUser('OPERATOR', 'Other Assignment Operator');
     const otherJeepneyResponse = await app.inject({
@@ -235,13 +243,13 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
       method: 'POST',
       url: '/api/route-assignments',
       headers: auth(token(otherOperator)),
-      payload: { jeepneyId: otherJeepneyId, routeDirectionId: targetDirectionId },
+      payload: { jeepneyId: otherJeepneyId, routeId: routeOf(targetDirectionId) },
     });
     expect(otherAssignment.statusCode).toBe(201);
 
     const operatorList = await app.inject({
       method: 'GET',
-      url: `/api/route-assignments?routeDirectionId=${targetDirectionId}&page=1&pageSize=1`,
+      url: `/api/route-assignments?routeId=${routeOf(targetDirectionId)}&page=1&pageSize=1`,
       headers: auth(token(operator)),
     });
     expect(operatorList.statusCode).toBe(200);
@@ -260,13 +268,13 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
 
     const impact = await app.inject({
       method: 'GET',
-      url: `/api/admin/route-directions/${targetDirectionId}/assignment-impact?page=1&pageSize=20`,
+      url: `/api/admin/transit-routes/${routeOf(targetDirectionId)}/assignment-impact?page=1&pageSize=20`,
       headers: auth(token(admin)),
     });
     expect(impact.statusCode, impact.body).toBe(200);
     expect(impact.json()).toMatchObject({
       impact: {
-        routeDirectionId: targetDirectionId,
+        routeId: routeOf(targetDirectionId),
         activeDirectAssignmentCount: 2,
         activeGroupAssignmentCount: 1,
         affectedJeepneyCount: 3,
@@ -282,14 +290,14 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
 
     const nonAdminImpact = await app.inject({
       method: 'GET',
-      url: `/api/admin/route-directions/${targetDirectionId}/assignment-impact`,
+      url: `/api/admin/transit-routes/${routeOf(targetDirectionId)}/assignment-impact`,
       headers: auth(token(operator)),
     });
     expect(nonAdminImpact.statusCode).toBe(403);
 
     const outOfRange = await app.inject({
       method: 'GET',
-      url: `/api/admin/route-directions/${targetDirectionId}/assignment-impact?page=5&pageSize=20`,
+      url: `/api/admin/transit-routes/${routeOf(targetDirectionId)}/assignment-impact?page=5&pageSize=20`,
       headers: auth(token(admin)),
     });
     expect(outOfRange.statusCode, outOfRange.body).toBe(200);
@@ -306,7 +314,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const commuter = await createUser('COMMUTER', 'Assignment Read Commuter');
     for (const url of [
       '/api/route-assignments',
-      `/api/admin/route-directions/${targetDirectionId}/assignment-impact`,
+      `/api/admin/transit-routes/${routeOf(targetDirectionId)}/assignment-impact`,
     ]) {
       const commuterDenied = await app.inject({ method: 'GET', url, headers: auth(token(commuter)) });
       expect(commuterDenied.statusCode, url).toBe(403);
@@ -315,7 +323,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
 
     const unknownDirection = await app.inject({
       method: 'GET',
-      url: `/api/admin/route-directions/${randomUUID()}/assignment-impact`,
+      url: `/api/admin/transit-routes/${randomUUID()}/assignment-impact`,
       headers: auth(token(admin)),
     });
     expect(unknownDirection.statusCode).toBe(404);
@@ -330,17 +338,17 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     const secondGroupId = await createGroup('Impact conflict B');
     await addJeepneyToGroup(firstGroupId, jeepneyId);
     await addJeepneyToGroup(secondGroupId, jeepneyId);
-    await assignRoute({ groupId: firstGroupId, routeDirectionId: firstDirectionId });
+    await assignRoute({ groupId: firstGroupId, routeId: routeOf(firstDirectionId) });
 
     await pool.query(
-      `INSERT INTO vehicle_route_assignments(group_id, route_direction_id, assigned_by_user_id)
+      `INSERT INTO vehicle_route_assignments(group_id, route_id, assigned_by_user_id)
        VALUES ($1, $2, $3)`,
-      [secondGroupId, secondDirectionId, operator.id],
+      [secondGroupId, routeOf(secondDirectionId), operator.id],
     );
 
     const response = await app.inject({
       method: 'GET',
-      url: `/api/admin/route-directions/${firstDirectionId}/assignment-impact`,
+      url: `/api/admin/transit-routes/${routeOf(firstDirectionId)}/assignment-impact`,
       headers: auth(token(admin)),
     });
     expect(response.statusCode).toBe(409);
@@ -383,6 +391,8 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
     return response.json<{ association: { driverId: string } }>().association.driverId;
   }
 
+  const routeIdsByDirection = new Map<string,string>();
+  const routeOf = (directionId:string):string => routeIdsByDirection.get(directionId)!;
   async function createDirection(label: string): Promise<string> {
     const suffix = randomUUID().slice(0, 8).toUpperCase();
     const route = await app.inject({
@@ -416,6 +426,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
       plan=result.json<{plan:{id:string;revision:number}}>().plan;
     }
     expect((await app.inject({method:'PATCH',url:`/api/admin/transit-routes/${routeId}`,remoteAddress:nextRemoteAddress(),headers:auth(token(admin)),payload:{status:'ACTIVE'}})).statusCode).toBe(200);
+    routeIdsByDirection.set(directionId,routeId);
     return directionId;
   }
 
@@ -455,7 +466,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
   }
 
   async function assignRoute(
-    payload: { routeDirectionId: string; jeepneyId?: string; groupId?: string },
+    payload: { routeId: string; jeepneyId?: string; groupId?: string },
     expectedStatus = 201,
   ) {
     const response = await app.inject({
@@ -472,7 +483,7 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
   async function getEffectiveRoute(jeepneyId: string): Promise<{
     source: 'DIRECT' | 'GROUP';
     groupId: string | null;
-    direction: { id: string };
+    routeId:string; direction: { id: string } | null; directions: {id:string}[];
   } | null> {
     const response = await app.inject({
       method: 'GET',
@@ -480,11 +491,11 @@ describeDatabase('effective jeepney route contract with PostgreSQL', () => {
       headers: auth(token(operator)),
     });
     expect(response.statusCode).toBe(200);
-    return response.json<{ effectiveRouteDirection: {
+    return response.json<{ effectiveRoute: {
       source: 'DIRECT' | 'GROUP';
       groupId: string | null;
-      direction: { id: string };
-    } | null }>().effectiveRouteDirection;
+      routeId:string; direction: { id: string } | null; directions: {id:string}[];
+    } | null }>().effectiveRoute;
   }
 
   function token(user: User): string {

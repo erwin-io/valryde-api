@@ -29,6 +29,7 @@ const vehicle = Type.Object({
   plateNo: Type.String(),
   physicalColorHex: Type.String({ pattern: '^#[0-9A-Fa-f]{6}$' }),
   operatorId: nullableUuid,
+  routeId: nullableUuid,
   directionId: nullableUuid,
   stateRevision: Type.Union([revision, Type.Null()]),
   trackerStatus: tracker,
@@ -41,12 +42,14 @@ const vehicle = Type.Object({
 }, { additionalProperties: false });
 const filters = {
   operatorId: Type.Optional(uuid),
+  routeId: Type.Optional(uuid),
   directionId: Type.Optional(uuid),
 };
 const event = Type.Object({
   id: uuid,
   jeepneyId: uuid,
-  directionId: uuid,
+  routeId: uuid,
+  directionId: nullableUuid,
   type: Type.Union([Type.Literal('ROUTE_DEVIATION'), Type.Literal('ROUTE_REENTRY')]),
   stateRevision: revision,
   fixTime: dateTime,

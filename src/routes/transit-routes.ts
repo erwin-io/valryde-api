@@ -4,7 +4,7 @@ import { Type } from 'typebox';
 
 import type { User } from '../domain/identity.js';
 import {
-  serializeEffectiveRouteDirection,
+  serializeEffectiveRoute,
   serializeRouteDirection,
   serializeTransitRoute,
   serializeVehicleRouteAssignment,
@@ -70,17 +70,21 @@ const AssignmentSchema = Type.Object({
   id: Uuid,
   jeepneyId: Type.Union([Uuid, Type.Null()]),
   groupId: Type.Union([Uuid, Type.Null()]),
-  routeDirectionId: Uuid,
+  routeId: Uuid,
+  routeDirectionId: Type.Union([Uuid, Type.Null()]),
   assignedByUserId: Uuid,
   activeFrom: DateTime,
   activeTo: Type.Union([DateTime, Type.Null()]),
 });
-const EffectiveRouteDirectionSchema = Type.Object({
+const EffectiveRouteSchema = Type.Object({
   source: Type.Union([Type.Literal('DIRECT'), Type.Literal('GROUP')]),
   assignmentId: Uuid,
   groupId: Type.Union([Uuid, Type.Null()]),
   activeFrom: DateTime,
-  direction: DirectionSchema,
+  routeId: Uuid,
+  route: RouteSchema,
+  directions: Type.Array(DirectionSchema),
+  direction: Type.Union([DirectionSchema, Type.Null()]),
 });
 const AffectedJeepneySchema = Type.Object({
   jeepneyId: Uuid,
@@ -401,12 +405,12 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
       schema: {
         tags: [OpenApiTags.transit],
         operationId: 'assignTransitRoute',
-        summary: 'Assign an active route direction',
-        description: 'OPERATOR-only assignment of one active route direction to an owned jeepney or fleet group.',
+        summary: 'Assign an active route',
+        description: 'OPERATOR-only assignment of one active route to an owned jeepney or fleet group.',
         security: [{ bearerAuth: [] }],
         body: Type.Object(
           {
-            routeDirectionId: Uuid,
+            routeId: Uuid,
             jeepneyId: Type.Optional(Uuid),
             groupId: Type.Optional(Uuid),
           },
@@ -445,7 +449,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         security: [{ bearerAuth: [] }],
         querystring: Type.Object(
           {
-            routeDirectionId: Type.Optional(Uuid),
+            routeId: Type.Optional(Uuid),
             jeepneyId: Type.Optional(Uuid),
             groupId: Type.Optional(Uuid),
             activeOnly: Type.Optional(Type.Boolean({ default: true })),
@@ -467,9 +471,9 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
       const result = await options.transitService.listRouteAssignments(
         requireUser(request.currentUser),
         {
-          ...(request.query.routeDirectionId === undefined
+          ...(request.query.routeId === undefined
             ? {}
-            : { routeDirectionId: request.query.routeDirectionId }),
+            : { routeId: request.query.routeId }),
           ...(request.query.jeepneyId === undefined ? {} : { jeepneyId: request.query.jeepneyId }),
           ...(request.query.groupId === undefined ? {} : { groupId: request.query.groupId }),
           activeOnly: request.query.activeOnly ?? true,
@@ -485,17 +489,17 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
   );
 
   fastify.get(
-    '/admin/route-directions/:directionId/assignment-impact',
+    '/admin/transit-routes/:routeId/assignment-impact',
     {
       preHandler: fastify.requireRoles('ADMIN'),
       schema: {
         tags: [OpenApiTags.transit],
-        operationId: 'getRouteDirectionAssignmentImpact',
-        summary: 'Preview active vehicles affected by a route-direction change',
+        operationId: 'getRouteAssignmentImpact',
+        summary: 'Preview active vehicles affected by a route change',
         description:
           'ADMIN-only bounded preview. Effective vehicles use direct-over-group precedence; ambiguous inherited group assignments return ROUTE_ASSIGNMENT_CONFLICT.',
         security: [{ bearerAuth: [] }],
-        params: Type.Object({ directionId: Uuid }),
+        params: Type.Object({ routeId: Uuid }),
         querystring: Type.Object(
           {
             page: Type.Optional(Type.Integer({ minimum: 1, default: 1 })),
@@ -506,7 +510,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
         response: {
           200: Type.Object({
             impact: Type.Object({
-              routeDirectionId: Uuid,
+              routeId: Uuid,
               activeDirectAssignmentCount: Type.Integer({ minimum: 0 }),
               activeGroupAssignmentCount: Type.Integer({ minimum: 0 }),
               affectedJeepneyCount: Type.Integer({ minimum: 0 }),
@@ -524,7 +528,7 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
     async (request) => {
       const page = request.query.page ?? 1;
       const pageSize = request.query.pageSize ?? 20;
-      const impact = await options.transitService.getRouteAssignmentImpact(request.params.directionId, {
+      const impact = await options.transitService.getRouteAssignmentImpact(request.params.routeId, {
         page,
         pageSize,
       });
@@ -547,14 +551,14 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
       schema: {
         tags: [OpenApiTags.transit],
         operationId: 'getJeepneyEffectiveRoute',
-        summary: 'Resolve a jeepney effective route direction',
+        summary: 'Resolve a jeepney effective route',
         description:
-          'Returns the single server-authoritative route direction for a permitted jeepney. An active direct jeepney assignment takes precedence; otherwise exactly one active fleet-group assignment is used. Multiple inherited group assignments produce ROUTE_ASSIGNMENT_CONFLICT.',
+          'Returns the server-authoritative route identity and current active directions; observed direction is nullable. An active direct jeepney assignment takes precedence; otherwise exactly one active fleet-group assignment is used. Multiple inherited group assignments produce ROUTE_ASSIGNMENT_CONFLICT.',
         security: [{ bearerAuth: [] }],
         params: Type.Object({ jeepneyId: Uuid }),
         response: {
           200: Type.Object({
-            effectiveRouteDirection: Type.Union([EffectiveRouteDirectionSchema, Type.Null()]),
+            effectiveRoute: Type.Union([EffectiveRouteSchema, Type.Null()]),
           }),
           401: ErrorSchema,
           403: ErrorSchema,
@@ -564,13 +568,13 @@ export const transitRoutes: FastifyPluginAsync<TransitRoutesOptions> = async (in
       },
     },
     async (request) => {
-      const effective = await options.transitService.getEffectiveRouteDirection(
+      const effective = await options.transitService.getEffectiveRoute(
         requireUser(request.currentUser),
         request.params.jeepneyId,
       );
       return {
-        effectiveRouteDirection:
-          effective === null ? null : serializeEffectiveRouteDirection(effective),
+        effectiveRoute:
+          effective === null ? null : serializeEffectiveRoute(effective),
       };
     },
   );
