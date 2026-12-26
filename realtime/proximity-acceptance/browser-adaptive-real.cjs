@@ -105,9 +105,9 @@ async function run(){
   phase='consent confirmation';console.log('BROWSER phase: '+phase);
   await page.getByText('Enable',{exact:true}).click();
   phase='consent enabled';console.log('BROWSER phase: '+phase);
-  await page.waitForFunction(()=>document.body.textContent.includes('nearby or estimated jeepneys'),{},{timeout:30000});
+  await page.waitForFunction(()=>document.body.textContent.includes('Live GPS within range; estimated samples farther away.'),{},{timeout:30000});
   phase='live marker state';console.log('BROWSER phase: '+phase);
-  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).adaptiveVehicles().some(row=>row.tier==='live'),{},{timeout:30000});
+  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).mapVehicles().some(row=>row.tier==='live'),{},{timeout:30000});
   assert(received.some(f=>f.vehicles.some(v=>v.tier==='live')),'Expected measured nearby fixture vehicle');
   phase='live MapLibre source';console.log('BROWSER phase: '+phase);
   await page.waitForFunction(async()=>{const map=window.ng.getComponent(document.querySelector('app-transit-map')).map;const src=map?.getSource('valryde-adaptive-vehicles');return !!src&&(await src.getData()).features.some(f=>f.properties.tier==='live');},{},{timeout:10000});
@@ -119,26 +119,34 @@ async function run(){
   const actualDelta=deltas.filter(f=>f.centerVersion===0&&f.sequence>0&&f.positions.some(p=>p.tier==='live')).at(-1);
   assert(actualDelta,'Expected actual live vehicle fix delta');
   const movedVehicle=actualDelta.positions.find(p=>p.tier==='live');
-  await page.waitForFunction(expected=>{const pageComponent=window.ng.getComponent(document.querySelector('app-map-page'));return pageComponent.adaptiveVehicles().some(v=>v.jeepneyId===expected.jeepneyId&&Date.parse(v.position.fixTime)>=Date.parse(expected.position.fixTime));},movedVehicle,{timeout:10000});
+  await page.waitForFunction(expected=>{const pageComponent=window.ng.getComponent(document.querySelector('app-map-page'));return pageComponent.mapVehicles().some(v=>v.jeepneyId===expected.jeepneyId&&Date.parse(v.position.fixTime)>=Date.parse(expected.position.fixTime));},movedVehicle,{timeout:10000});
 
   phase='move to estimated tier';console.log('BROWSER phase: '+phase);
   await page.evaluate(next=>window.__setSyntheticGeolocation(next),{latitude:near.latitude+.032,longitude:near.longitude,accuracy:8});
-  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).adaptiveVehicles().some(row=>row.tier==='estimated'),{},{timeout:30000});
+  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).mapVehicles().some(row=>row.tier==='estimated'),{},{timeout:30000});
   await page.waitForFunction(async()=>{const map=window.ng.getComponent(document.querySelector('app-transit-map')).map;const src=map?.getSource('valryde-adaptive-vehicles');return !!src&&(await src.getData()).features.some(f=>f.properties.tier==='estimated');},{},{timeout:10000});
   assert(received.some(f=>f.centerVersion>0&&f.vehicles.some(v=>v.tier==='estimated')),'Expected authorized estimate tier confirmation');
   phase='move beyond 5km';console.log('BROWSER phase: '+phase);
   await page.evaluate(next=>window.__setSyntheticGeolocation(next),{latitude:near.latitude+.07,longitude:near.longitude,accuracy:8});
-  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).adaptiveVehicles().length===0,{},{timeout:30000});
+  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).mapVehicles().length===0,{},{timeout:30000});
   for(let i=0;i<100&&!received.some(f=>f.centerVersion>0&&f.vehicles.length===0);i++)await new Promise(r=>setTimeout(r,200));
   assert(sent.some(f=>f.type==='update-center'),'Expected simulated rider movement to reach the actual gateway');
   assert(received.some(f=>f.centerVersion>0&&f.vehicles.length===0),'Expected gateway-confirmed distant vehicle removal');
   await page.waitForFunction(async()=>{const map=window.ng.getComponent(document.querySelector('app-transit-map')).map;const src=map?.getSource('valryde-adaptive-vehicles');return !!src&&(await src.getData()).features.length===0;},{},{timeout:10000});
   phase='return near';console.log('BROWSER phase: '+phase);
   await page.evaluate(next=>window.__setSyntheticGeolocation(next),near);
-  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).adaptiveVehicles().some(row=>row.tier==='live'),{},{timeout:30000});
+  await page.waitForFunction(()=>window.ng.getComponent(document.querySelector('app-map-page')).mapVehicles().some(row=>row.tier==='live'),{},{timeout:30000});
   phase='stop consent';console.log('BROWSER phase: '+phase);
-  await page.getByText('Stop nearby live sharing',{exact:true}).click();
-  await page.waitForFunction(async()=>{const map=window.ng.getComponent(document.querySelector('app-transit-map')).map;const src=map?.getSource('valryde-adaptive-vehicles');return !!src&&(await src.getData()).features.length===0;},{},{timeout:10000});
+  await page.getByText('Stop sharing nearby location',{exact:true}).click();
+  await page.getByText('Enable nearby live tracking',{exact:true}).waitFor({timeout:10000});
+  // The current app can still display authorized non-proximity route snapshots.
+  // Revocation requires that no new rider center is sent, not that GPS disappears.
+  const sentBeforeRevokedMovement=sent.length;
+  await page.evaluate(next=>window.__setSyntheticGeolocation(next),{latitude:near.latitude+.02,longitude:near.longitude,accuracy:8});
+  await page.waitForTimeout(2500);
+  assert(!sent.slice(sentBeforeRevokedMovement).some(f=>f.center),'Revoking nearby sharing must stop all rider center transmission');
+  assert(await page.evaluate(()=>!window.ng.getComponent(document.querySelector('app-map-page')).shareNearby()));
+
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({result:'PASS',proof:'real authenticated browser with external simulated navigator watch, consent, measured near marker, estimated distant marker, gateway centerVersion distant removal, re-entry, stop sharing',receivedSnapshots:received.length,receivedDeltas:deltas.length}));
  }catch(error){
@@ -148,7 +156,7 @@ async function run(){
     const src=map?.getSource('valryde-adaptive-vehicles');
     return {urlPath:location.pathname,hidden:document.hidden,share:c?.shareNearby(),following:c?.following(),
       locationPresent:!!c?.userLocation(),directionPresent:!!c?.selection.direction(),visible:c?.active(),
-      adaptiveRows:c?.adaptiveVehicles().map(row=>({tier:row.tier,distance:row.distanceMeters})),
+      adaptiveRows:c?.mapVehicles().map(row=>({tier:row.tier,distance:row.distanceMeters})),
       syntheticWatchCount:window.__syntheticWatchCount?.(),mapState:window.ng?.getComponent(document.querySelector('app-transit-map'))?.state(),
       features:src?(await src.getData()).features.map(f=>({tier:f.properties.tier})):[],events:window.__proximityDiagnostics};
   }).catch(()=>null);

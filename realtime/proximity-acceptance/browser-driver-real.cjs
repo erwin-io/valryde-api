@@ -34,10 +34,18 @@ const types={'.mjs':'application/javascript','.js':'application/javascript','.ht
   await page.locator('ion-input[formcontrolname="password"] input').fill(password);
   await page.locator('ion-button[type="submit"]').click();await page.waitForURL('**/driver/home');
   await page.locator('ion-tab-button[tab="map"]').click();await page.waitForURL('**/driver/map');
-  await page.getByRole('heading',{name:'Route geometry'}).waitFor({timeout:30000});
+  await page.getByRole('heading',{name:'Live route map'}).waitFor({timeout:30000});
   await page.locator('app-static-route-map').waitFor();
-  assert((await page.locator('app-driver-route-map-page').innerText()).includes('does not use phone GPS'));
+  assert((await page.locator('app-driver-route-map-page').innerText()).includes('not phone GPS'));
+  await page.getByRole('button',{name:'Follow jeepney'}).waitFor({timeout:30000});
+  await page.waitForFunction(expected=>{
+   const host=document.querySelector('app-driver-route-map-page');
+   const marker=window.ng.getComponent(host).mapVehicles().find(v=>v.own);
+   return marker?.id===expected&&marker.plate==='DEV-ACTIVE-01'&&
+    Math.abs(marker.latitude-10.2652)<0.001&&Math.abs(marker.longitude-123.8652)<0.001&&
+    Date.now()-Date.parse(marker.fixTime)<30000;
+  },process.env.PROXIMITY_JEEPNEY_ID,{timeout:30000});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({result:'PASS',proof:'real authenticated driver route map uses server-owned route geometry, not phone proximity; no live driver marker implemented'}));
+  console.log(JSON.stringify({result:'PASS',proof:'real authenticated driver route map uses server-owned geometry and a current assigned tracker marker, not phone location'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

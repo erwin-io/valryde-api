@@ -108,6 +108,7 @@ try {
         if(BigInt(durableRevision)<BigInt(projected.revision))suppressed++;
       } else if(committed.rows[0]?.revision!==projected.revision)return false;
       assert.equal(projected.writerFence,committed.rows[0].writer_fence);
+      assert.equal(projected.routeId,ids.routes.routeA);
       assert.equal(projected.directionId,direction);
       assert.equal(projected.routeCompliance,'ON_ROUTE');
       assert.ok(projected.cell);
@@ -167,7 +168,7 @@ try {
     const child=spawn(process.execPath,[resolve(browserScript)],{stdio:'inherit',env:{...process.env,
       PROXIMITY_API_PORT:String(new URL(apiBase).port),PROXIMITY_GATEWAY_PORT:String(gateway.address().port),
       PROXIMITY_FIXTURE_EMAIL:ids.accounts.commuter.email,PROXIMITY_FIXTURE_PASSWORD:password,
-      PROXIMITY_ROUTE_ID:ids.routes.routeA,PROXIMITY_DIRECTION_ID:direction,
+      PROXIMITY_ROUTE_ID:ids.routes.routeA,PROXIMITY_DIRECTION_ID:direction,PROXIMITY_JEEPNEY_ID:jeepney,
       PROXIMITY_NEAR_LAT:'10.265',PROXIMITY_NEAR_LON:'123.865'}});
     let done=false;
     const completed=once(child,'exit').then(([code])=>{done=true;return code;});

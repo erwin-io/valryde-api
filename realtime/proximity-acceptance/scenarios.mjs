@@ -25,6 +25,23 @@ export function roadAt(m){
  const f=(t-length[i-1])/Math.max(0.001,length[i]-length[i-1]);
  return {latitude:a.latitude+(b.latitude-a.latitude)*f,longitude:a.longitude+(b.longitude-a.longitude)*f};
 }
+// Heading is derived from the closest directed fixture segment, rather than
+// a synthetic compass constant that can disagree with traffic on a curve.
+export function directedFixtureBearing(position,coordinates=route){
+ const xScale=Math.cos(rad(position.latitude));
+ let best=null;
+ for(let i=1;i<coordinates.length;i++){
+  const a=coordinates[i-1],b=coordinates[i];
+  const ax=(a[0]-position.longitude)*xScale,ay=a[1]-position.latitude;
+  const dx=(b[0]-a[0])*xScale,dy=b[1]-a[1],squared=dx*dx+dy*dy;
+  if(squared===0)continue;
+  const t=Math.min(1,Math.max(0,-(ax*dx+ay*dy)/squared));
+  const error=(ax+t*dx)**2+(ay+t*dy)**2;
+  if(!best||error<best.error)best={error,bearing:(deg(Math.atan2(dx,dy))+360)%360};
+ }
+ if(!best)throw new Error('Fixture must contain a usable directed segment');
+ return best.bearing;
+}
 export const fixtureEpoch=Date.UTC(2026,0,1);
 const step=(seconds,center,vehicles,expect,network={})=>({seconds,center,vehicles,expect,network});
 const vehicle=(id,position,extra={})=>({id,...position,route:'01K-outbound',online:true,onRoute:true,speed:20,heading:0, ...extra});

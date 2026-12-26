@@ -8,7 +8,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
-import {roadAt,roadLength,destination,distance} from './scenarios.mjs';
+import {roadAt,roadLength,destination,distance,directedFixtureBearing} from './scenarios.mjs';
 const apiDir=resolve(process.env.VALRYDE_API_CHECKOUT),bridgeDir=resolve(process.env.VALRYDE_BRIDGE_CHECKOUT);
 const apiRequire=createRequire(resolve(apiDir,'package.json')),wsRequire=createRequire(resolve(apiDir,'realtime/package.json'));
 const bridgeRequire=createRequire(resolve(bridgeDir,'package.json'));
@@ -34,6 +34,7 @@ const app=await buildApp({config,logger:false,readLiveTracking:createRedisLiveRe
 const password='Smoke-'+randomBytes(18).toString('base64url')+'!';
 const traccar='http://127.0.0.1:18082',providerEmail='full-suite@valryde.test',providerPassword=randomBytes(28).toString('base64url'),auth='Basic '+Buffer.from(providerEmail+':'+providerPassword).toString('base64');
 const direction=ids.directions.routeAOutbound, scopeDirections=[direction];
+const fixtureDirections=new Map();
 const results={provenance:'disposable real Traccar, Bridge, PostGIS, Redis/H3, Fastify, native WS',checkpointMode:'adaptive',positionWindowMs:15,writeLanes:1,trackers:count,viewers,routeGroups:groups,batchSize,cases:[],load:null};
 const sockets=new Set();let worker,gateway,hub,subscriber,expiryTimer,workerExit,apiBase,token,devices=[];
 const now=()=>Date.now(),origin=roadAt(2000);
@@ -48,7 +49,7 @@ async function hot(d){const v=await redis.get(key(d.id));return v?JSON.parse(v):
 async function sendFix(d,position,opts={}){
  const fixTime=opts.fixTime??new Date().toISOString();
  const url=new URL('http://127.0.0.1:15055');
- for(const [k,v] of Object.entries({id:d.unique,timestamp:fixTime,valid:opts.valid??true,accuracy:opts.accuracy??8,lat:position.latitude,lon:position.longitude,speed:opts.speed??12,bearing:opts.heading??45}))url.searchParams.set(k,String(v));
+ for(const [k,v] of Object.entries({id:d.unique,timestamp:fixTime,valid:opts.valid??true,accuracy:opts.accuracy??8,lat:position.latitude,lon:position.longitude,speed:opts.speed??12,bearing:opts.heading??directedFixtureBearing(position,fixtureDirections.get(d.direction))}))url.searchParams.set(k,String(v));
  const reply=await fetch(url,{method:'POST'});assert.ok(reply.ok,'Traccar request '+reply.status);
  return fixTime;
 }
@@ -158,6 +159,7 @@ try{
  const mapping=await pool.query('SELECT traccar_unique_id FROM traccar_device_mappings WHERE id=$1',[ids.deviceMapping]);
  const first={id:ids.jeepneys.activeA,unique:mapping.rows[0].traccar_unique_id,direction};
  await seedLoadScopes(geometry);
+ for(const row of (await pool.query("SELECT id,ST_AsGeoJSON(geometry)::jsonb AS geometry FROM route_directions WHERE status='ACTIVE'")).rows)fixtureDirections.set(row.id,row.geometry.coordinates);
  devices=[first,...await seedFleet(count+1)];
  const other=devices.at(-1),reverse=devices.at(-2),routeFleet=devices.slice(0,-2);
  let res=await fetch(traccar+'/api/users',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Synthetic full-suite',email:providerEmail,password:providerPassword})});assert.ok(res.ok,'register test user '+res.status);
@@ -181,9 +183,9 @@ try{
  await named('06 actual rider on-board',()=>scoped(d,roadAt(150),async c=>{await fix(d,roadAt(220));await c.move(roadAt(220));await c.expect(d,'live',roadAt(220));}));
  await named('07 actual approach/pass/recede',()=>scoped(d,roadAt(1100),async c=>{await c.move(roadAt(1200));await fix(d,roadAt(1200));await c.expect(d,'live',roadAt(1200));await fix(d,roadAt(1400));await c.expect(d,'live',roadAt(1400));}));
  await named('08 actual stop/congestion/resume',()=>scoped(d,roadAt(850),async c=>{await fix(d,roadAt(850),{speed:0});await fix(d,roadAt(865),{speed:5});await c.expect(d,'live',roadAt(865));}));
- await named('09 actual route turn and heading',()=>scoped(d,roadAt(1400),async c=>{await fix(d,roadAt(1450),{speed:10,heading:230});const row=await c.expect(d,'live',roadAt(1450));assert.equal(row.position.heading,230);}));
- await named('10 actual wrong route isolation',async()=>{const p=(await pool.query('SELECT ST_Y(ST_StartPoint(geometry)) lat,ST_X(ST_StartPoint(geometry)) lon FROM route_directions WHERE id=$1',[ids.directions.routeBOutbound])).rows[0];await fix(other,{latitude:p.lat,longitude:p.lon});await scoped(d,origin,c=>c.expect(other,null));});
- await named('11 actual opposite direction isolation',async()=>{const p=(await pool.query('SELECT ST_Y(ST_StartPoint(geometry)) lat,ST_X(ST_StartPoint(geometry)) lon FROM route_directions WHERE id=$1',[ids.directions.routeAInbound])).rows[0];await fix(reverse,{latitude:p.lat,longitude:p.lon});await scoped(d,origin,c=>c.expect(reverse,null));});
+ await named('09 actual route turn and heading',()=>scoped(d,roadAt(1400),async c=>{const heading=directedFixtureBearing(roadAt(1450));await fix(d,roadAt(1450),{speed:10,heading});const row=await c.expect(d,'live',roadAt(1450));assert(Math.abs(row.position.heading-heading)<0.1);}));
+ await named('10 actual wrong route isolation',async()=>{const p=(await pool.query('SELECT ST_Y(ST_StartPoint(geometry)) lat,ST_X(ST_StartPoint(geometry)) lon FROM route_directions WHERE id=$1',[ids.directions.routeBOutbound])).rows[0];const observed=await fix(other,{latitude:p.lat,longitude:p.lon});assert.equal(observed.directionId,other.direction);assert.equal(observed.routeId,ids.routes.routeB);await scoped(d,origin,c=>c.expect(other,null));});
+ await named('11 actual opposite direction isolation',async()=>{const p=(await pool.query('SELECT ST_Y(ST_StartPoint(geometry)) lat,ST_X(ST_StartPoint(geometry)) lon FROM route_directions WHERE id=$1',[ids.directions.routeAInbound])).rows[0];const observed=await fix(reverse,{latitude:p.lat,longitude:p.lon});assert.equal(observed.directionId,reverse.direction);assert.equal(observed.routeId,ids.routes.routeA);await scoped(d,origin,c=>c.expect(reverse,null));});
  await named('12 actual route deviation removes commuter visibility',()=>scoped(d,origin,async c=>{const off=destination(origin,1200,50);for(let i=0;i<3;i++){await delay(1100);await fix(d,off);}await c.expect(d,null);for(let i=0;i<2;i++){await delay(1100);await fix(d,origin);}await c.expect(d,'live',origin);}));
  await named('13 actual stale feed cut-off and recovery',()=>scoped(d,origin,async c=>{await delay(31500);await c.expect(d,null);await fix(d,origin);await c.expect(d,'live',origin);}));
  await named('14 actual missing GPS feed expiry',()=>scoped(d,origin,async c=>{const last=await hot(d);assert(last);await delay(31500);await c.expect(d,null);}));

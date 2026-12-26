@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {scenarios,origin,destination,distance,roadAt,roadLength} from './scenarios.mjs';
+import {scenarios,origin,destination,distance,roadAt,roadLength,directedFixtureBearing} from './scenarios.mjs';
 test('fixture has plausible route, exact radial offsets, and unique cases',()=>{
  assert.ok(roadLength>4000&&roadLength<12000);
  assert.ok(distance(roadAt(0),origin)<0.01);
@@ -16,4 +16,16 @@ for(const {id,steps} of scenarios)test('fixture: '+id,()=>{
   const expected=[...expect.live,...expect.estimated,...expect.hidden];assert.equal(expected.length,new Set(expected).size);
   for(const id of expected)assert.ok(seen.has(id));
  }
+});
+
+test('synthetic bearing follows directed segment geometry, including reversal and bends',()=>{
+ const a=[123.86,10.26],b=[123.89,10.29],c=[123.89,10.31];
+ const p={latitude:10.275,longitude:123.875};
+ const outbound=directedFixtureBearing(p,[a,b,c]);
+ const inbound=directedFixtureBearing(p,[c,b,a]);
+ assert(outbound>40&&outbound<50);
+ assert(Math.abs(((inbound-outbound+360)%360)-180)<0.001);
+ assert.equal(directedFixtureBearing({latitude:10.30,longitude:123.89},[a,b,c]),0);
+ assert.equal(directedFixtureBearing({latitude:10.30,longitude:123.89},[c,b,a]),180);
+ for(const m of [150,850,1450,2000,2500,3500])assert(Number.isFinite(directedFixtureBearing(roadAt(m))));
 });

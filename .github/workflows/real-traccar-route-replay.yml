@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: erwin-io/valryde-tracking-bridge
-          ref: 752ec69472a74d2a8f966a6e80b227fd10c65c90
+          ref: 95ec4193d969d7300a908c3cbe9bed5e5e3a14c3
           path: acceptance-bridge
           persist-credentials: false
       - name: Start fresh loopback-only fixture services
