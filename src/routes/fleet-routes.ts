@@ -143,6 +143,7 @@ const GroupJeepneyMemberSchema = Type.Object({
   status: JeepneyStatusSchema,
   activeDriverId: Type.Union([Uuid, Type.Null()]),
   joinedAt: DateTimeString,
+  lastSeenAt: Type.Optional(Type.Union([DateTimeString, Type.Null()], { description: 'Last recorded valid GPS checkpoint in the current authorized group and mapping/context; may be older than live GPS, null when unavailable.' })),
 });
 
 function currentUser(request: { currentUser: User | null }) {
@@ -370,7 +371,7 @@ export const fleetRoutes: FastifyPluginAsync<FleetRoutesOptions> = async (instan
         operationId: 'listFleetGroupMembers',
         summary: 'List permitted fleet-group members',
         description:
-          'Returns privacy-minimized Driver and jeepney membership details. Operators are limited to owned groups; Drivers must be members of the requested group; Admin has platform scope.',
+          'Returns privacy-minimized Driver and jeepney membership details. Operators are limited to owned groups; Drivers must be members of the requested group; Admin has platform scope. Vehicle lastSeenAt is timestamp-only durable checkpoint information for the currently authorized group, not a live/offline indicator.',
         security: [{ bearerAuth: [] }],
         params: GroupIdParams,
         querystring: Type.Object(

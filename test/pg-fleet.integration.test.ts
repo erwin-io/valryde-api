@@ -334,6 +334,10 @@ describeDatabase('fleet API with PostgreSQL', () => {
     });
     expect(adminMembers.statusCode).toBe(200);
     expect(adminMembers.json<{ pagination: { total: number } }>().pagination.total).toBe(2);
+    const vehicleMember = adminMembers.json<{ members: Array<Record<string, unknown>> }>().members
+      .find(member => member.memberType === 'JEEPNEY');
+    expect(vehicleMember).toMatchObject({ jeepneyId: jeepneyAId, lastSeenAt: null });
+    expect(vehicleMember).not.toHaveProperty('latitude');
 
     const driverMembers = await app.inject({
       method: 'GET',

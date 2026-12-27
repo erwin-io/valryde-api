@@ -143,6 +143,11 @@ and protections. The API HTTP start command remains `npm start`. Worker source:
 
 ## Activity log (newest first; preserve prior entries)
 
+### 2026-12-28 05:46 PHT — #52 official transit route proposal candidate
+- Added isolated migration 019, scoped Fastify service and routes for a new route proposal (operator-owned list/create/withdraw, Admin review), independent of route assignment/request operations. Approval records a proposal decision only; canonical transit routes, direction geometry, operating plans and assignments remain untouched. Audit metadata is restricted to operator identifier.
+- Fresh disposable PostgreSQL 17.12/PostGIS migrated all existing migrations plus 019; three actual Fastify/DB integration tests passed; API lint/type/build and 228 non-DB regression tests passed. Full combined PostgreSQL regression in progress. No production migration/deployment or remote branch/commit operations.
+- Next: Tech Lead integrates this candidate with #45 and publishes only after migration review and full verification. In-progress acceptance until live Partner/Admin end-to-end.
+
 ### Route-level assignment and observed direction (candidate)
 
 - Migration 016 adds canonical immutable route identity to every assignment, preserves

@@ -67,6 +67,7 @@ interface GroupMemberRow {
   jeepney_status: JeepneyStatus | null;
   active_driver_id: string | null;
   joined_at: Date;
+  last_seen_at: Date | null;
 }
 
 interface DriverDirectoryRow {
@@ -512,14 +513,34 @@ export class FleetService {
     await this.assertCanReadGroupMembers(actor, group);
     const offset = (input.page - 1) * input.pageSize;
     const memberType = input.memberType ?? null;
+    // Membership metadata already has a bounded refresh. Include only a timestamp
+    // from the current mapping/business context; never expose stale coordinates,
+    // provider status/identifiers or a prior group's history. Reauthorize this
+    // extra tracking datum in the same SQL statement as the checkpoint read.
+    const isAdmin = actor.roles.includes('ADMIN');
+    const isOperator = !isAdmin && actor.roles.includes('OPERATOR');
+    const isDriver = !isAdmin && !isOperator && actor.roles.includes('DRIVER');
     const members = await this.pool.query<GroupMemberRow>(
-      `WITH group_members AS (
+      `WITH timestamp_scope AS (
+         SELECT g.id, g.operator_id,
+                CASE WHEN $5::boolean OR $6::boolean THEN NULL ELSE caller_member.created_at END AS visible_from
+         FROM fleet_groups g
+         JOIN operators o ON o.id = g.operator_id AND o.status = 'ACTIVE'
+         LEFT JOIN drivers caller_driver ON caller_driver.user_id = $8::uuid
+           AND caller_driver.operator_id = g.operator_id AND caller_driver.status = 'ACTIVE'
+         LEFT JOIN fleet_group_drivers caller_member ON caller_member.group_id = g.id
+           AND caller_member.driver_id = caller_driver.id
+         WHERE g.id = $1 AND g.status = 'ACTIVE' AND (
+           $5::boolean OR ($6::boolean AND o.owner_user_id = $8::uuid)
+           OR ($7::boolean AND caller_member.driver_id IS NOT NULL)
+         )
+       ), group_members AS (
          SELECT 'DRIVER'::text AS member_type, d.id AS member_id,
                 u.display_name, d.status::text AS driver_status,
                 dja.jeepney_id AS active_jeepney_id,
                 NULL::text AS plate_no, NULL::text AS color_hex,
                 NULL::text AS description, NULL::text AS jeepney_status,
-                NULL::uuid AS active_driver_id, fgd.created_at AS joined_at
+                NULL::uuid AS active_driver_id, fgd.created_at AS joined_at, NULL::timestamptz AS last_seen_at
          FROM fleet_group_drivers fgd
          JOIN drivers d ON d.id = fgd.driver_id
          JOIN users u ON u.id = d.user_id
@@ -532,21 +553,41 @@ export class FleetService {
                 NULL::uuid AS active_jeepney_id,
                 j.plate_no::text, j.color_hex, j.description,
                 j.status::text AS jeepney_status,
-                dja.driver_id AS active_driver_id, fgj.created_at AS joined_at
+                dja.driver_id AS active_driver_id, fgj.created_at AS joined_at,
+                checkpoint.fix_time AS last_seen_at
          FROM fleet_group_jeepneys fgj
          JOIN jeepneys j ON j.id = fgj.jeepney_id
          LEFT JOIN driver_jeepney_assignments dja
            ON dja.jeepney_id = j.id AND dja.active_to IS NULL
+         LEFT JOIN timestamp_scope allowed ON allowed.id = fgj.group_id AND allowed.operator_id = j.operator_id
+         LEFT JOIN LATERAL (
+           SELECT s.fix_time
+           FROM vehicle_latest_states s
+           JOIN traccar_device_mappings m ON m.id = s.mapping_id AND m.jeepney_id = j.id
+             AND m.gps_device_id = s.gps_device_id
+             AND date_trunc('milliseconds', m.mapped_at) = date_trunc('milliseconds', s.mapping_mapped_at)
+           JOIN gps_devices device ON device.id = m.gps_device_id AND device.status = 'ACTIVE'
+           JOIN gps_setup_requests request ON request.id = m.gps_setup_request_id AND request.jeepney_id = j.id
+             AND request.status = 'INSTALLED' AND request.verification_status = 'VERIFIED'
+           JOIN vehicle_applications application ON application.id = request.vehicle_application_id
+             AND application.jeepney_id = j.id AND application.status = 'APPROVED'
+           WHERE s.jeepney_id = j.id AND allowed.id IS NOT NULL AND j.status = 'ACTIVE'
+             AND s.context_version = j.tracking_context_version
+             AND date_trunc('milliseconds', s.context_cutover_at) = date_trunc('milliseconds', j.tracking_context_changed_at)
+             AND s.fix_time >= GREATEST(m.mapped_at, j.tracking_context_changed_at, fgj.created_at)
+             AND (allowed.visible_from IS NULL OR s.fix_time >= allowed.visible_from)
+             AND s.fix_time <= statement_timestamp()
+         ) checkpoint ON true
          WHERE fgj.group_id = $1
        )
        SELECT member_type, member_id, display_name, driver_status,
               active_jeepney_id, plate_no, color_hex, description,
-              jeepney_status, active_driver_id, joined_at
+              jeepney_status, active_driver_id, joined_at, last_seen_at
        FROM group_members
        WHERE ($2::text IS NULL OR member_type = $2)
        ORDER BY member_type, COALESCE(display_name, plate_no), member_id
        LIMIT $3 OFFSET $4`,
-      [groupId, memberType, input.pageSize, offset],
+      [groupId, memberType, input.pageSize, offset, isAdmin, isOperator, isDriver, actor.id],
     );
     const count = await this.pool.query<{ total: string }>(
       `SELECT (
@@ -980,6 +1021,7 @@ function mapGroupMember(row: GroupMemberRow): FleetGroupMember {
     status: row.jeepney_status,
     activeDriverId: row.active_driver_id,
     joinedAt: row.joined_at,
+    lastSeenAt: row.last_seen_at,
   };
 }
 

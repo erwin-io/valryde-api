@@ -58,6 +58,8 @@ export interface FleetGroupJeepneyMember {
   status: JeepneyStatus;
   activeDriverId: string | null;
   joinedAt: Date;
+  /** Timestamp-only last accepted fix checkpoint in the current authorized group/context. */
+  lastSeenAt: Date | null;
 }
 
 export type FleetGroupMember = FleetGroupDriverMember | FleetGroupJeepneyMember;
@@ -134,7 +136,9 @@ export function serializeDriverAssignment(assignment: DriverAssignment) {
 }
 
 export function serializeFleetGroupMember(member: FleetGroupMember) {
-  return { ...member, joinedAt: member.joinedAt.toISOString() };
+  return member.memberType === 'JEEPNEY'
+    ? { ...member, joinedAt: member.joinedAt.toISOString(), lastSeenAt: member.lastSeenAt?.toISOString() ?? null }
+    : { ...member, joinedAt: member.joinedAt.toISOString() };
 }
 
 export function serializeDriverDirectoryEntry(driver: DriverDirectoryEntry) {
