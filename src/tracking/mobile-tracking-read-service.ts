@@ -34,6 +34,9 @@ const directionScope = `
   SELECT d.id, d.route_id, d.corridor_m FROM route_directions d
   JOIN transit_routes r ON r.id = d.route_id AND r.status = 'ACTIVE'
   WHERE d.id = $1::uuid AND d.status = 'ACTIVE'`;
+const routeScope = `SELECT r.id, r.id AS route_id, MIN(d.corridor_m) AS corridor_m
+  FROM transit_routes r JOIN route_directions d ON d.route_id=r.id AND d.status='ACTIVE'
+  WHERE r.id=$1::uuid AND r.status='ACTIVE' GROUP BY r.id`;
 const groupScope = `
   SELECT g.id, g.operator_id FROM fleet_groups g
   JOIN operators o ON o.id = g.operator_id AND o.status = 'ACTIVE'
@@ -55,10 +58,10 @@ const driverScope = `SELECT j.id FROM drivers d
 // Candidate scope is a set union, not a correlated per-jeepney OR/EXISTS scan.
 // effectiveRouteDecisions still arbitrates direct-over-group, conflicts and
 // canonical route identity for each candidate; downstream gates and cap unchanged.
-function snapshotSql(direction: boolean, entitlement = false, driver = false) {
+function snapshotSql(direction: boolean, entitlement = false, driver = false, route = false) {
   return `
 WITH clock AS (SELECT statement_timestamp() AS now),
-scope AS (${driver ? driverScope : direction ? directionScope : groupScope}),
+scope AS (${driver ? driverScope : direction ? (route ? routeScope : directionScope) : groupScope}),
 ${effectiveRouteDecisions(direction ?
   `jeepney.id IN (
       SELECT a.jeepney_id FROM vehicle_route_assignments a JOIN scope ON scope.route_id=a.route_id
@@ -75,7 +78,7 @@ lease AS (
 ),
 candidates AS (
   SELECT j.id AS jeepney_id,
-    ${direction && entitlement ? 'scope.id' : "CASE WHEN s.route_resolution='RESOLVED' AND observed.id IS NOT NULL AND s.route_id=decision.route_id THEN s.route_direction_id END"} AS direction_id,
+    ${direction && entitlement && !route ? 'scope.id' : "CASE WHEN s.route_resolution='RESOLVED' AND observed.id IS NOT NULL AND s.route_id=decision.route_id THEN s.route_direction_id END"} AS direction_id,
     decision.route_id, ARRAY(SELECT d.id FROM route_directions d JOIN transit_routes tr ON tr.id=d.route_id
       WHERE d.route_id=decision.route_id AND d.status='ACTIVE' AND tr.status='ACTIVE') AS active_direction_ids,
     s.latitude, s.longitude,
@@ -90,7 +93,7 @@ candidates AS (
   JOIN effective_route_decisions decision ON decision.route_id=scope.route_id
   JOIN jeepneys j ON j.id=decision.jeepney_id
   JOIN vehicle_latest_states s ON s.jeepney_id=j.id
-    ${entitlement ? '' : "AND s.route_direction_id=scope.id AND s.route_resolution='RESOLVED' AND s.route_id=scope.route_id AND s.route_compliance='ON_ROUTE' AND s.distance_m<=scope.corridor_m"}` : driver ? `
+    ${entitlement ? '' : route ? "AND s.route_resolution='RESOLVED' AND s.route_id=scope.route_id AND s.route_compliance='ON_ROUTE' AND EXISTS (SELECT 1 FROM route_directions d WHERE d.id=s.route_direction_id AND d.route_id=scope.route_id AND d.status='ACTIVE' AND s.distance_m<=d.corridor_m)" : "AND s.route_direction_id=scope.id AND s.route_resolution='RESOLVED' AND s.route_id=scope.route_id AND s.route_compliance='ON_ROUTE' AND s.distance_m<=scope.corridor_m"}` : driver ? `
   JOIN jeepneys j ON j.id=scope.id
   JOIN effective_route_decisions decision ON decision.jeepney_id=j.id
   JOIN vehicle_latest_states s ON s.jeepney_id=j.id` : `
@@ -127,6 +130,11 @@ export class MobileTrackingReadService {
     return this.read('route-direction', directionId, snapshotSql(true), [directionId, maximumVehicles + 1]);
   }
 
+  async route(routeId: string) {
+    if (this.readLive !== undefined) return projectAdaptiveMobile(await this.readEntitlements('route', routeId, snapshotSql(true, true, false, true), [routeId, maximumVehicles + 1]), this.readLive);
+    return this.read('route', routeId, snapshotSql(true, false, false, true), [routeId, maximumVehicles + 1]);
+  }
+
   async group(groupId: string, actor: { id: string; roles: readonly string[] }) {
     if (this.readLive !== undefined) return projectAdaptiveMobile(await this.groupEntitlements(groupId, actor), this.readLive);
     // Keep the same OPERATOR-first path as the existing fleet-group membership API.
@@ -155,7 +163,7 @@ export class MobileTrackingReadService {
     ]);
   }
 
-  private async readEntitlements<K extends 'route-direction' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
+  private async readEntitlements<K extends 'route-direction' | 'route' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
     const { rows } = await this.pool.query<SnapshotRow>(sql, values);
     const first = rows[0];
     if (first === undefined) throw new Error('Missing scoped tracking entitlement metadata');
@@ -167,13 +175,13 @@ export class MobileTrackingReadService {
         jeepneyId: row.jeepney_id, routeId: row.route_id, directionId: row.direction_id, activeDirectionIds: row.active_direction_ids ?? [], writerFence: row.writer_fence,
         contextVersion: row.context_version, leaseExpiresAt: row.lease_expires_at.toISOString(),
         corridorM: row.corridor_m,
-        ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
+        ...((kind === 'route-direction' || kind === 'route') ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
       }]);
     return { scope: { kind, id }, snapshotAt: first.snapshot_at.toISOString(),
       availability: first.available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const, vehicles };
   }
 
-  private async read<K extends 'route-direction' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
+  private async read<K extends 'route-direction' | 'route' | 'fleet-group' | 'driver-self'>(kind: K, id: string, sql: string, values: unknown[]) {
     const { rows } = await this.pool.query<SnapshotRow>(sql, values);
     const first = rows[0];
     if (first === undefined) throw new Error('Missing scoped tracking snapshot metadata');
@@ -186,7 +194,7 @@ export class MobileTrackingReadService {
           jeepneyId: row.jeepney_id,
           routeId: row.route_id,
           directionId: row.direction_id,
-          ...(kind === 'route-direction' ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
+          ...((kind === 'route-direction' || kind === 'route') ? publicVehicleMetadata(row.plate_no, row.color_hex) : {}),
           routeCompliance: row.compliance,
           availableUntil: row.available_until.toISOString(),
           position: { latitude: row.latitude, longitude: row.longitude,

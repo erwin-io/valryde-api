@@ -31,7 +31,7 @@ const fleetVehicle = Type.Object(commonVehicle, noExtras);
 const response = <T extends TSchema>(vehicle: T) => ({
   200: Type.Object({
     schemaVersion: Type.Literal(1),
-    scope: Type.Object({ kind: Type.Union([Type.Literal('route-direction'), Type.Literal('fleet-group')]),
+    scope: Type.Object({ kind: Type.Union([Type.Literal('route-direction'), Type.Literal('route'), Type.Literal('fleet-group')]),
       id: uuid }, noExtras),
     snapshotAt: timestamp,
     availability: Type.Union([Type.Literal('AVAILABLE'), Type.Literal('UNAVAILABLE')]),
@@ -78,6 +78,14 @@ export const mobileTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'que
       description: 'Commuter-only fresh on-corridor positions and registered public plate/color for the selected active transit direction. No position history or private identity is returned.',
       params: Type.Object({ directionId: uuid }, noExtras), response: response(commuterVehicle) },
   }, (request) => read.direction(request.params.directionId));
+
+  app.get('/routes/:routeId/vehicles', {
+    preHandler: app.requireRoles('COMMUTER'),
+    schema: { tags, security, operationId: 'getCommuterRouteSnapshot',
+      summary: 'Current public-service vehicle positions on an active route',
+      description: 'Fresh route-assigned on-corridor vehicles across active directions. Unresolved direction is returned as null with UNKNOWN compliance, only on positive corridor evidence.',
+      params: Type.Object({ routeId: uuid }, noExtras), response: response(commuterVehicle) },
+  }, request => read.route(request.params.routeId));
 
   app.get('/me/vehicle', {
     preHandler: app.requireRoles('DRIVER'),

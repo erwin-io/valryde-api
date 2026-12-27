@@ -40,3 +40,14 @@ it('allows an observed direction change on the same route for authorized fleet t
   expect((await projectAdaptiveMobile(fleet,async()=>new Map([['vehicle',{...live,directionId:'other-active'}]]))).vehicles[0]?.directionId).toBe('other-active');
   expect((await projectAdaptiveMobile(fleet,async()=>new Map([['vehicle',{...live,directionId:null}]]))).vehicles[0]).toMatchObject({directionId:null,routeCompliance:'UNKNOWN'});
 });
+
+it('route-wide scope keeps both active directions and positively proven ambiguous fixes, never foreign or unproven points',async()=>{
+  const route={...authority,scope:{kind:'route' as const,id:'route-identity'}};
+  const project=(change:Partial<PrivateLiveRecord>)=>projectAdaptiveMobile(route,async()=>new Map([['vehicle',{...live,...change}]]));
+  expect((await project({directionId:'other-active'})).vehicles[0]?.directionId).toBe('other-active');
+  const unknown={directionId:null,routeCompliance:'UNKNOWN' as const,commuterEligible:false};
+  expect((await project({...unknown,routeCorridorEligible:true})).vehicles[0]).toMatchObject({directionId:null,routeCompliance:'UNKNOWN',routeId:'route-identity',plateNo:'ABC 1234'});
+  for(const bad of [unknown,{...unknown,routeCorridorEligible:false},{...unknown,routeCorridorEligible:true,distanceM:null},{...unknown,routeCorridorEligible:true,distanceM:101},{...unknown,routeCorridorEligible:true,routeCompliance:'OFF_ROUTE' as const},{directionId:'foreign'},{routeId:'foreign'},{contextVersion:'2'},{availableUntil:iso(0)}]) {
+    expect((await project(bad)).vehicles).toHaveLength(0);
+  }
+});

@@ -77,6 +77,8 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
       WHERE j.id = $1`, [jeepney, direction, route, assignment]);
 
     const read = new MobileTrackingReadService(client);
+    expect((await read.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
+    await expect(read.route(randomUUID())).rejects.toMatchObject({statusCode:404});
     expect((await read.driverVehicle(driverUser)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
     await expect(read.driverVehicle(otherOwner)).rejects.toMatchObject({statusCode:404});
     expect((await new AdminTrackingReadService(client).operatorVehicles(owner)).vehicles).toMatchObject([{jeepneyId:jeepney,assignedRouteId:route,routeId:route,groupIds:[group]}]);
@@ -137,6 +139,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     await client.query(`SET LOCAL ROLE "${readerRole}"`);
     try {
       expect((await read.direction(direction)).vehicles).toMatchObject([{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233'}]);
+      expect((await read.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,plateNo:plate}]);
       const fleet = await read.group(group, actor(owner, ['OPERATOR']));
       expect(fleet.vehicles).toHaveLength(1);
       expect(fleet.vehicles[0]).not.toHaveProperty('plateNo');
@@ -195,6 +198,8 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
     expect(await projectAdaptiveMobile(entitlement,readHot)).toMatchObject({
       availability:'AVAILABLE',vehicles:[{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233',position:{latitude:10.301}}],
     });
+    const routeHot = new MobileTrackingReadService(client,async()=>new Map([[jeepney,{...hot,directionId:null,routeCompliance:'UNKNOWN',commuterEligible:false,routeCorridorEligible:true}]]));
+    expect((await routeHot.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:null,routeCompliance:'UNKNOWN'}]);
     const admin = new AdminTrackingReadService(client,readHot);
     expect(await admin.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'CURRENT',
       stateRevision:'10',position:{latitude:10.301}}});

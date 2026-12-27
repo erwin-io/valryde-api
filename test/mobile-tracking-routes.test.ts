@@ -32,10 +32,13 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
   await app.register(mobileTrackingRoutes, { prefix: '/api/tracking', pool: { query } as unknown as pg.Pool });
   try {
     const direction = '/api/tracking/route-directions/' + id + '/vehicles';
+    const route = '/api/tracking/routes/' + id + '/vehicles';
     const group = '/api/tracking/groups/' + id + '/vehicles';
     const get = (url: string, authorization: string) => app.inject({ url, headers: { authorization } });
     expect((await app.inject(direction)).statusCode).toBe(401);
     expect((await get(direction, 'DRIVER')).statusCode).toBe(403);
+    expect((await app.inject(route)).statusCode).toBe(401);
+    expect((await get(route, 'DRIVER')).statusCode).toBe(403);
     expect((await get(group, 'COMMUTER')).statusCode).toBe(403);
     expect((await get(group, 'ADMIN')).statusCode).toBe(403);
     expect(query).not.toHaveBeenCalled();
@@ -85,5 +88,12 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
     expect(own.statusCode).toBe(200);
     expect(own.json()).toMatchObject({scope:{kind:'driver-self',id:jeepney},vehicles:[{jeepneyId:jeepney,routeId:id}]});
     expect(query.mock.calls.at(-1)?.[1]).toEqual([actor,2]);
+    query.mockResolvedValueOnce({rows:[{...row,plate_no:'ABC 1234',color_hex:'#112233'}]});
+    const wide=await get(route,'COMMUTER');
+    expect(wide.statusCode).toBe(200);
+    expect(wide.json()).toMatchObject({scope:{kind:'route',id},vehicles:[{jeepneyId:jeepney,routeId:id,plateNo:'ABC 1234'}]});
+    expect(query.mock.calls.at(-1)?.[1]).toEqual([id,1001]);
+    query.mockResolvedValueOnce({rows:[{authorized:false,snapshot_at:at,available:true}]});
+    expect((await get(route,'COMMUTER')).statusCode).toBe(404);
   } finally { await app.close(); }
 });

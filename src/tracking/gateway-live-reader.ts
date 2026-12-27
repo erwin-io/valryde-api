@@ -31,6 +31,7 @@ function recordOf(value: unknown): PrivateLiveRecord {
     (row.directionId !== null && (typeof row.directionId !== 'string' || !uuid.test(row.directionId))) ||
     !['ON_ROUTE', 'OFF_ROUTE', 'UNKNOWN'].includes(row.routeCompliance ?? '') ||
     row.trackerStatus !== 'ONLINE' || typeof row.commuterEligible !== 'boolean' ||
+    (row.routeCorridorEligible !== undefined && typeof row.routeCorridorEligible !== 'boolean') ||
     (row.distanceM !== null && (typeof row.distanceM !== 'number' || !Number.isFinite(row.distanceM))) ||
     typeof row.availableUntil !== 'string' || !Number.isFinite(Date.parse(row.availableUntil)) ||
     p == null || typeof p !== 'object' || !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude) ||

@@ -1,6 +1,6 @@
 import type { MobileTrackingReadService } from './mobile-tracking-read-service.js';
 
-type ScopeKind = 'route-direction' | 'fleet-group' | 'driver-self';
+type ScopeKind = 'route-direction' | 'route' | 'fleet-group' | 'driver-self';
 type Entitlements<K extends ScopeKind> = Omit<Awaited<ReturnType<MobileTrackingReadService['directionEntitlements']>>, 'scope'> & { scope: { kind: K; id: string } };
 type Compliance = 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN';
 export interface PrivateLiveRecord {
@@ -15,6 +15,7 @@ export interface PrivateLiveRecord {
   revision?: string;
   motionStatus?: 'MOVING' | 'STOPPED' | 'UNKNOWN';
   commuterEligible: boolean;
+  routeCorridorEligible?: boolean;
   distanceM: number | null;
   availableUntil: string | null;
   position: { latitude: number; longitude: number; heading: number; fixTime: string; speedKph?: number } | null;
@@ -62,10 +63,15 @@ export async function projectAdaptiveMobile<K extends ScopeKind>(entitlements: E
       (record.routeCompliance !== 'ON_ROUTE' || !record.commuterEligible ||
         authority.corridorM === null || record.distanceM === null ||
         !Number.isFinite(record.distanceM) || record.distanceM > authority.corridorM || record.distanceM < 0)) return [];
+    if (entitlements.scope.kind === 'route' &&
+      !(record.directionId !== null && record.routeCompliance === 'ON_ROUTE' && record.commuterEligible ||
+        record.directionId === null && record.routeCompliance === 'UNKNOWN' && record.routeCorridorEligible === true &&
+        authority.corridorM !== null && record.distanceM !== null && Number.isFinite(record.distanceM) &&
+        record.distanceM >= 0 && record.distanceM <= authority.corridorM)) return [];
     return [{
       jeepneyId: authority.jeepneyId, routeId: authority.routeId, directionId: record.directionId,
       routeCompliance: record.routeId !== null && authority.activeDirectionIds.length>0 && (record.directionId!==null || record.routeCompliance==='OFF_ROUTE') ? record.routeCompliance : 'UNKNOWN' as const,
-      ...(entitlements.scope.kind === 'route-direction' ? publicVehicleMetadata(authority.plateNo, authority.colorHex) : {}),
+      ...((entitlements.scope.kind === 'route-direction' || entitlements.scope.kind === 'route') ? publicVehicleMetadata(authority.plateNo, authority.colorHex) : {}),
       availableUntil: new Date(expiry).toISOString(),
       position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString() },
     }];
