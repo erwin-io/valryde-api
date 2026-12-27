@@ -51,3 +51,17 @@ it('route-wide scope keeps both active directions and positively proven ambiguou
     expect((await project(bad)).vehicles).toHaveLength(0);
   }
 });
+
+it('route-wide measured speed is optional and finite, preserves zero and moving values, and never expands other scopes',async()=>{
+  const route={...authority,scope:{kind:'route' as const,id:'route-identity'}};
+  for(const speed of [undefined,null,-1,0,18.75,300,301,Infinity,NaN,'35']){
+    const record={...live,position:{...live.position!,speedKph:speed}} as unknown as PrivateLiveRecord;
+    const result=await projectAdaptiveMobile(route,async()=>new Map([['vehicle',record]]));
+    expect(result.vehicles).toHaveLength(1);
+    const valid=typeof speed==='number' && Number.isFinite(speed) && speed>=0 && speed<=300;
+    if(valid) expect(result.vehicles[0]?.position.speedKph).toBe(speed);
+    else expect(result.vehicles[0]?.position).not.toHaveProperty('speedKph');
+    const old=await projectAdaptiveMobile(authority,async()=>new Map([['vehicle',record]]));
+    expect(old.vehicles[0]?.position).not.toHaveProperty('speedKph');
+  }
+});

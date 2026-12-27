@@ -27,6 +27,13 @@ const commuterVehicle = Type.Object({
   plateNo: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
   colorHex: Type.Optional(Type.String({ pattern: '^#[0-9A-Fa-f]{6}$' })),
 }, noExtras);
+const routeVehicle = Type.Object({
+  ...commonVehicle,
+  plateNo: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
+  colorHex: Type.Optional(Type.String({ pattern: '^#[0-9A-Fa-f]{6}$' })),
+  position: Type.Object({ latitude: Type.Number(), longitude: Type.Number(), heading: Type.Number(),
+    fixTime: timestamp, speedKph: Type.Optional(Type.Number({ minimum: 0, maximum: 300 })) }, noExtras),
+}, noExtras);
 const fleetVehicle = Type.Object(commonVehicle, noExtras);
 const response = <T extends TSchema>(vehicle: T) => ({
   200: Type.Object({
@@ -84,7 +91,7 @@ export const mobileTrackingRoutes: FastifyPluginAsync<{ pool: Pick<pg.Pool, 'que
     schema: { tags, security, operationId: 'getCommuterRouteSnapshot',
       summary: 'Current public-service vehicle positions on an active route',
       description: 'Fresh route-assigned on-corridor vehicles across active directions. Unresolved direction is returned as null with UNKNOWN compliance, only on positive corridor evidence.',
-      params: Type.Object({ routeId: uuid }, noExtras), response: response(commuterVehicle) },
+      params: Type.Object({ routeId: uuid }, noExtras), response: response(routeVehicle) },
   }, request => read.route(request.params.routeId));
 
   app.get('/me/vehicle', {

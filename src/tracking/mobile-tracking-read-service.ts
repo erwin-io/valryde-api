@@ -1,6 +1,6 @@
 import type pg from 'pg';
 
-import { publicVehicleMetadata, projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
+import { publicVehicleMetadata, measuredSpeed, projectAdaptiveMobile, type ReadPrivateLive } from './adaptive-mobile-projection.js';
 import { ApiError } from '../lib/api-error.js';
 import { effectiveRouteDecisions } from '../services/transit-service.js';
 
@@ -18,6 +18,7 @@ interface SnapshotRow {
   latitude: number | null;
   longitude: number | null;
   heading: number | null;
+  speed_kph: number | null;
   fix_time: Date | null;
   available_until: Date | null;
   compliance: 'ON_ROUTE' | 'OFF_ROUTE' | 'UNKNOWN' | null;
@@ -82,7 +83,7 @@ candidates AS (
     decision.route_id, ARRAY(SELECT d.id FROM route_directions d JOIN transit_routes tr ON tr.id=d.route_id
       WHERE d.route_id=decision.route_id AND d.status='ACTIVE' AND tr.status='ACTIVE') AS active_direction_ids,
     s.latitude, s.longitude,
-    s.heading, s.fix_time, LEAST(s.fresh_until, lease.expires_at) AS available_until,
+    s.heading, s.speed_kph, s.fix_time, LEAST(s.fresh_until, lease.expires_at) AS available_until,
     CASE WHEN s.route_id=decision.route_id AND EXISTS(SELECT 1 FROM route_directions d JOIN transit_routes tr ON tr.id=d.route_id AND tr.status='ACTIVE' WHERE d.route_id=decision.route_id AND d.status='ACTIVE') AND (s.route_resolution='RESOLVED' AND observed.id IS NOT NULL OR s.route_resolution='AMBIGUOUS' AND s.route_compliance='OFF_ROUTE') THEN s.route_compliance ELSE 'UNKNOWN' END AS compliance, s.writer_fence::text AS writer_fence,
     s.context_version::text AS context_version, lease.expires_at AS lease_expires_at,
     ${direction ? 'scope.corridor_m' : 'NULL::integer'} AS corridor_m,
@@ -198,7 +199,8 @@ export class MobileTrackingReadService {
           routeCompliance: row.compliance,
           availableUntil: row.available_until.toISOString(),
           position: { latitude: row.latitude, longitude: row.longitude,
-            heading: row.heading, fixTime: row.fix_time.toISOString() },
+            heading: row.heading, fixTime: row.fix_time.toISOString(),
+            ...(kind === 'route' ? measuredSpeed(row.speed_kph) : {}) },
         }]);
     return { schemaVersion: 1 as const, scope: { kind, id }, snapshotAt: first.snapshot_at.toISOString(),
       availability: first.available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const, vehicles };

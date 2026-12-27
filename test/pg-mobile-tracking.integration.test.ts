@@ -77,7 +77,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
       WHERE j.id = $1`, [jeepney, direction, route, assignment]);
 
     const read = new MobileTrackingReadService(client);
-    expect((await read.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
+    expect((await read.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction,position:{speedKph:20}}]);
     await expect(read.route(randomUUID())).rejects.toMatchObject({statusCode:404});
     expect((await read.driverVehicle(driverUser)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:direction}]);
     await expect(read.driverVehicle(otherOwner)).rejects.toMatchObject({statusCode:404});
@@ -199,7 +199,7 @@ it.skipIf(databaseUrl === undefined)('scopes mobile tracking with real PostgreSQ
       availability:'AVAILABLE',vehicles:[{jeepneyId:jeepney,plateNo:plate,colorHex:'#112233',position:{latitude:10.301}}],
     });
     const routeHot = new MobileTrackingReadService(client,async()=>new Map([[jeepney,{...hot,directionId:null,routeCompliance:'UNKNOWN',commuterEligible:false,routeCorridorEligible:true}]]));
-    expect((await routeHot.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:null,routeCompliance:'UNKNOWN'}]);
+    expect((await routeHot.route(route)).vehicles).toMatchObject([{jeepneyId:jeepney,routeId:route,directionId:null,routeCompliance:'UNKNOWN',position:{speedKph:20}}]);
     const admin = new AdminTrackingReadService(client,readHot);
     expect(await admin.vehicle(jeepney)).toMatchObject({vehicle:{locationStatus:'CURRENT',
       stateRevision:'10',position:{latitude:10.301}}});

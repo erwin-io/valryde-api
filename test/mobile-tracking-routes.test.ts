@@ -88,10 +88,10 @@ it('enforces endpoint roles, does not disclose unknown scopes, and only returns 
     expect(own.statusCode).toBe(200);
     expect(own.json()).toMatchObject({scope:{kind:'driver-self',id:jeepney},vehicles:[{jeepneyId:jeepney,routeId:id}]});
     expect(query.mock.calls.at(-1)?.[1]).toEqual([actor,2]);
-    query.mockResolvedValueOnce({rows:[{...row,plate_no:'ABC 1234',color_hex:'#112233'}]});
+    query.mockResolvedValueOnce({rows:[{...row,plate_no:'ABC 1234',color_hex:'#112233',speed_kph:0}]});
     const wide=await get(route,'COMMUTER');
     expect(wide.statusCode).toBe(200);
-    expect(wide.json()).toMatchObject({scope:{kind:'route',id},vehicles:[{jeepneyId:jeepney,routeId:id,plateNo:'ABC 1234'}]});
+    expect(wide.json()).toMatchObject({scope:{kind:'route',id},vehicles:[{jeepneyId:jeepney,routeId:id,plateNo:'ABC 1234',position:{speedKph:0}}]});
     expect(query.mock.calls.at(-1)?.[1]).toEqual([id,1001]);
     query.mockResolvedValueOnce({rows:[{authorized:false,snapshot_at:at,available:true}]});
     expect((await get(route,'COMMUTER')).statusCode).toBe(404);

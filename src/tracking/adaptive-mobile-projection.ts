@@ -32,6 +32,12 @@ export function publicVehicleMetadata(plate: unknown, color: unknown): PublicVeh
   };
 }
 
+/** Optional measured speed only; never infer speed from coordinate differences. */
+export function measuredSpeed(speed: unknown): { speedKph?: number } {
+  return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 && speed <= 300
+    ? { speedKph: speed } : {};
+}
+
 /** Candidate mobile projection for a future checkpoint cutover. The
  * entitlement query remains authoritative for business visibility. No route,
  * mapping or lease authority is inferred from Redis alone. */
@@ -73,7 +79,8 @@ export async function projectAdaptiveMobile<K extends ScopeKind>(entitlements: E
       routeCompliance: record.routeId !== null && authority.activeDirectionIds.length>0 && (record.directionId!==null || record.routeCompliance==='OFF_ROUTE') ? record.routeCompliance : 'UNKNOWN' as const,
       ...((entitlements.scope.kind === 'route-direction' || entitlements.scope.kind === 'route') ? publicVehicleMetadata(authority.plateNo, authority.colorHex) : {}),
       availableUntil: new Date(expiry).toISOString(),
-      position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString() },
+      position: { latitude: p.latitude, longitude: p.longitude, heading: p.heading, fixTime: new Date(fix).toISOString(),
+        ...(entitlements.scope.kind === 'route' ? measuredSpeed(p.speedKph) : {}) },
     }];
   });
   return { ...base, availability: 'AVAILABLE' as const, vehicles };
